@@ -24,7 +24,12 @@ export default function KwSingleTasks() {
     load()
   }
 
-  const filtered = rows.filter(r => !kw || (r.question || '').includes(kw))
+  // 全字段搜索（问句/状态/来源/正则/任务ID…大小写不敏感）
+  const kwl = (kw || '').trim().toLowerCase()
+  const filtered = !kwl ? rows : rows.filter(r => {
+    const hay = JSON.stringify(r).toLowerCase()
+    return hay.includes(kwl)
+  })
 
   return (
     <div className="p-6 lg:p-8 max-w-6xl mx-auto space-y-5">
@@ -35,7 +40,7 @@ export default function KwSingleTasks() {
         </div>
         <div className="relative">
           <Search size={15} className="absolute left-3 top-2.5 text-muted-foreground" />
-          <input value={kw} onChange={e => setKw(e.target.value)} placeholder="搜索问句"
+          <input value={kw} onChange={e => setKw(e.target.value)} placeholder="搜索全部字段…"
             className="rounded-lg border border-border bg-background pl-9 pr-3 py-2 text-sm outline-none focus:border-primary w-56" />
         </div>
       </div>

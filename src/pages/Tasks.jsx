@@ -3,6 +3,7 @@ import React, { useEffect, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, Loader2, Play, Clock, CheckCircle2, XCircle, ListFilter } from 'lucide-react'
 import { fmtTime } from '../time.js'
+import SearchBox, { useSearch } from '../components/SearchBox.jsx'
 
 const STAGE_LABEL = { pending: '排队', export: '话术包导出', fetch: '通话取数', audit: '巡检', optimize: '生成待优化库', done: '完成' }
 const STATUS_META = {
@@ -35,6 +36,7 @@ export default function Tasks() {
     const r = await apiFetch('/api/tasks'); setTasks(await r.json())
   }, [])
   useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t) }, [load])
+  const { q, setQ, filtered: tasksF } = useSearch(tasks)
 
   return (
     <div className="p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
@@ -44,9 +46,12 @@ export default function Tasks() {
           <h1>任务库</h1>
           <p className="sub">全部巡检任务的执行进度与待优化库产出；新任务请前往「任务提交」</p>
         </div>
-        <a href={appPath('/')} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-sm hover:opacity-90">
-          <Plus size={16} /> 新建巡检任务
-        </a>
+        <div className="flex items-center gap-2">
+          <SearchBox value={q} onChange={setQ} placeholder="搜任务ID/bot/状态/阶段…" className="w-64" />
+          <a href={appPath('/')} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-sm hover:opacity-90">
+            <Plus size={16} /> 新建巡检任务
+          </a>
+        </div>
       </div>
 
       <div className="card card-hover overflow-hidden">

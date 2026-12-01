@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { Link, useParams, useNavigate } from 'react-router-dom'
 import { ArrowLeft, RefreshCw, Download, FileSpreadsheet, FileText, Loader2, CheckCircle2, XCircle, Clock } from 'lucide-react'
 import { fmtTime } from '../time.js'
+import SearchBox, { useSearch } from '../components/SearchBox.jsx'
 
 const STAGE_LABEL = {
   pending: '排队中', import: '通话记录导入', bundle: '话术包导出', engine: '引擎构建',
@@ -34,6 +35,7 @@ function Status({ t }) {
 
 export default function SyTasks() {
   const [rows, setRows] = useState([])
+  const { q, setQ, filtered: rowsF } = useSearch(rows)
   const [busy, setBusy] = useState(false)
   const load = () => apiFetch('/api/sy/tasks').then(r => r.json()).then(setRows).catch(() => { })
   useEffect(() => {
@@ -49,13 +51,16 @@ export default function SyTasks() {
           <h1>执行结果</h1>
           <p className="sub">点开任务查看执行阶段、进度与四件套交付清单</p>
         </div>
-        <Link to="/sy/new" className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground hover:opacity-90">
-          新建任务
-        </Link>
+        <div className="flex items-center gap-2">
+          <SearchBox value={q} onChange={setQ} placeholder="搜bot/任务ID/阶段/错误…" className="w-64" />
+          <Link to="/sy/new" className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground hover:opacity-90">
+            新建任务
+          </Link>
+        </div>
       </div>
       <div className="card card-hover divide-y divide-border">
         {rows.length === 0 && <div className="p-8 text-center text-muted-foreground text-sm">暂无任务 · 请先在「提交入口」创建</div>}
-        {rows.map(t => (
+        {rowsF.map(t => (
           <Link key={t.id} to={`/sy/tasks/${t.id}`} className="flex items-center justify-between px-5 py-4 hover:bg-secondary/50 transition">
             <div className="min-w-0">
               <div className="flex items-center gap-2.5">

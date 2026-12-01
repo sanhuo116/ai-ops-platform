@@ -2,6 +2,7 @@ import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Loader2, Clock, CheckCircle2, XCircle, ChevronRight, Plus, FileText, Send, ArrowLeft, FlaskConical } from 'lucide-react'
+import SearchBox, { useSearch } from '../components/SearchBox.jsx'
 
 const STAGE_LABEL = { pending: '排队', export: '话术包导出', fetch: '通话取数', inspect: '质检执行', deliver: '报告生成', notify: '飞书推送', done: '完成' }
 const STATUS_META = {
@@ -17,6 +18,7 @@ export default function ZjTasks() {
 
   const load = () => apiFetch('/api/zj/tasks').then(r => r.json()).then(setTasks).catch(() => { })
   useEffect(() => { load(); const t = setInterval(load, 2500); return () => clearInterval(t) }, [])
+  const { q, setQ, filtered: tasksF } = useSearch(tasks)
 
   return (
     <div className="p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
@@ -26,16 +28,19 @@ export default function ZjTasks() {
           <h1>任务库</h1>
           <p className="sub">提交的质检任务执行进度；点「查看」进入该 bot 的按天质检报告</p>
         </div>
-        <Link to="/zj/new" className="btn-primary">
-          <Plus size={16} /> 新建质检任务
-        </Link>
+        <div className="flex items-center gap-2">
+          <SearchBox value={q} onChange={setQ} placeholder="搜任务名/bot/状态/结论…" className="w-64" />
+          <Link to="/zj/new" className="btn-primary">
+            <Plus size={16} /> 新建质检任务
+          </Link>
+        </div>
       </div>
 
       <div className="card card-hover divide-y divide-border">
         {tasks.length === 0 && (
           <div className="p-8 text-center text-sm text-muted-foreground">暂无任务 · 请先在「需求提交」创建</div>
         )}
-        {tasks.map(t => {
+        {tasksF.map(t => {
           const meta = STATUS_META[t.status] || STATUS_META.queued
           const result = t.result
           return (

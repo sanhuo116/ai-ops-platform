@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Bot, ChevronLeft, Loader2, RefreshCw, CheckCircle2, XCircle, AlertTriangle, FlaskConical, RotateCcw, FileSearch } from 'lucide-react'
 import { fmtTime } from '../time.js'
+import SearchBox, { useSearch } from '../components/SearchBox.jsx'
 
 const STAGE_LABEL = { export: '配置基线', evidence: '问题输入', ledger: '政策台账', casebank: '测试集', freeze: '冻结', run: '真实跑测', review: '逐案归因', done: '完成' }
 const REG_BADGE = {
@@ -24,18 +25,22 @@ export default function AoTasks() {
   const [rows, setRows] = useState([])
   const load = async () => { try { const r = await apiFetch('/api/ao/tasks'); const d = await r.json(); setRows(d.rows || []) } catch { } }
   useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t) }, [])
+  const { q, setQ, filtered } = useSearch(rows)
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2"><Bot className="w-5 h-5 text-blue-600" /><h1 className="text-lg font-bold">Agent自动优化 · 任务库</h1></div>
-        <Link to="/ao/new" className="btn-primary text-sm">+ 新建任务</Link>
+        <div className="flex items-center gap-2">
+          <SearchBox value={q} onChange={setQ} placeholder="搜任务名/bot/阶段/状态…" className="w-64" />
+          <Link to="/ao/new" className="btn-primary text-sm">+ 新建任务</Link>
+        </div>
       </div>
-      {!rows.length ? <div className="card p-10 text-center text-slate-400 text-sm">暂无任务，先去 <Link className="text-blue-600 underline" to="/ao/new">任务提交</Link></div> : (
+      {!rows.length ? <div className="card p-10 text-center text-slate-400 text-sm">暂无任务，先去 <Link className="text-blue-600 underline" to="/ao/new">任务提交</Link></div> : !filtered.length ? <div className="card p-10 text-center text-slate-400 text-sm">无匹配「{q}」的任务</div> : (
         <div className="card overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50"><tr>{['任务', 'bot', '模式', '阶段', '进度', '状态', '创建时间'].map(h => <th key={h} className="text-left px-3 py-2 text-xs font-medium text-slate-500">{h}</th>)}</tr></thead>
             <tbody>
-              {rows.map(t => (
+              {filtered.map(t => (
                 <tr key={t.id} className="border-t hover:bg-slate-50/60">
                   <td className="px-3 py-2"><Link className="text-blue-700 hover:underline font-medium" to={`/ao/tasks/${t.id}`}>{t.name || t.id}</Link></td>
                   <td className="px-3 py-2 mono text-xs">{t.bot_id}</td>
@@ -133,6 +138,7 @@ export function AoRegression() {
     try { const r = await apiFetch(`/api/ao/regressions${statusFilter ? `?status=${statusFilter}` : ''}`); const d = await r.json(); setRows(d.rows || []) } catch { }
   }
   useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t) }, [statusFilter])
+  const { q, setQ, filtered } = useSearch(rows)
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
@@ -140,17 +146,20 @@ export function AoRegression() {
           <h1 className="text-lg font-bold">质检回归测试</h1>
           <span className="text-xs text-slate-400">质检问题 → LLM 设计回归用例 → freeze → 真实跑测 → PASS/FAIL/BLOCKED</span>
         </div>
-        <select className="input w-36 text-sm" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
-          <option value="">全部状态</option>
-          {['pending', 'running', 'pass', 'fail', 'blocked', 'error'].map(s => <option key={s} value={s}>{REG_BADGE[s]?.[1] || s}</option>)}
-        </select>
+        <div className="flex items-center gap-2">
+          <SearchBox value={q} onChange={setQ} placeholder="搜通话ID/bot/问题/结论…" className="w-60" />
+          <select className="input w-36 text-sm" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+            <option value="">全部状态</option>
+            {['pending', 'running', 'pass', 'fail', 'blocked', 'error'].map(s => <option key={s} value={s}>{REG_BADGE[s]?.[1] || s}</option>)}
+          </select>
+        </div>
       </div>
-      {!rows.length ? <div className="card p-10 text-center text-slate-400 text-sm">暂无回归任务——到 AI质检 → Agent质检 → 任务详情 → 质检问题清单，对问题点「是否回归测试」发起（仅 Agent质检问题可流入回归）</div> : (
+      {!rows.length ? <div className="card p-10 text-center text-slate-400 text-sm">暂无回归任务——到 AI质检 → Agent质检 → 任务详情 → 质检问题清单，对问题点「是否回归测试」发起（仅 Agent质检问题可流入回归）</div> : !filtered.length ? <div className="card p-10 text-center text-slate-400 text-sm">无匹配「{q}」的回归任务</div> : (
         <div className="card overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50"><tr>{['通话ID', 'bot', '问题类型', '回归用例', '跑测状态', '审核结论', '时间', ''].map(h => <th key={h} className="text-left px-3 py-2 text-xs font-medium text-slate-500">{h}</th>)}</tr></thead>
             <tbody>
-              {rows.map(r => (
+              {filtered.map(r => (
                 <tr key={r.id} className="border-t hover:bg-slate-50/60 align-top">
                   <td className="px-3 py-2 mono text-xs">{r.call_id || '-'}</td>
                   <td className="px-3 py-2 mono text-xs">{r.bot_id}</td>

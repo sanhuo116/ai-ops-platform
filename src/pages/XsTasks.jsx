@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Sparkles, RefreshCw, Download, FileSpreadsheet, FileText, ChevronLeft, CheckCircle2, AlertTriangle, Clock, Loader2 } from 'lucide-react'
 import { fmtTime } from '../time.js'
+import SearchBox, { useSearch } from '../components/SearchBox.jsx'
 
 const STATUS_BADGE = {
   done: ['bg-emerald-50 text-emerald-700', '完成'],
@@ -18,6 +19,7 @@ function Badge({ status }) {
 
 export default function XsTasks() {
   const [rows, setRows] = useState([])
+  const { q, setQ, filtered: rowsF } = useSearch(rows)
   const [loading, setLoading] = useState(true)
   const load = async () => {
     try { const r = await apiFetch('/api/xs/tasks'); const d = await r.json(); setRows(d.rows || []) } catch { }
@@ -33,7 +35,7 @@ export default function XsTasks() {
           <h1 className="text-lg font-bold">相似问泛化 · 任务清单</h1>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-slate-400 flex items-center gap-1"><Clock className="w-3 h-3" />每 3 秒自动刷新</span>
+          <SearchBox value={q} onChange={setQ} placeholder="搜任务名/租户/bot/场景/状态…" className="w-60" />
           <Link to="/xs/new" className="btn-primary text-sm">+ 新建任务</Link>
         </div>
       </div>
@@ -46,7 +48,7 @@ export default function XsTasks() {
               {['任务', '租户/bot', '场景', '条目×数量', '生成进度', '状态', '时间', ''].map(h => <th key={h} className="text-left px-3 py-2 text-xs font-medium text-slate-500">{h}</th>)}
             </tr></thead>
             <tbody>
-              {rows.map(t => (
+              {rowsF.map(t => (
                 <tr key={t.id} className="border-t hover:bg-slate-50/60">
                   <td className="px-3 py-2"><Link className="text-violet-700 hover:underline font-medium" to={`/xs/tasks/${t.id}`}>{t.name || t.id}</Link></td>
                   <td className="px-3 py-2 text-xs text-slate-500">{t.tenant_id} / {t.bot_id}</td>

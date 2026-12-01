@@ -51,9 +51,10 @@ export default function XjReports() {
 
   const filtered = useMemo(() => {
     const k = q.trim().toLowerCase()
+    const kwl = (k || '').trim().toLowerCase()
     return rows.filter(r =>
       (filter === 'all' || r.status === filter) &&
-      (!k || [r.tenant, r.template, r.skill, r.task_name, r.period].some(v => String(v || '').toLowerCase().includes(k))))
+      (!kwl || JSON.stringify(r).toLowerCase().includes(kwl)))
   }, [rows, filter, q])
 
   const retry = async id => {
@@ -105,7 +106,7 @@ export default function XjReports() {
           <div className="flex items-center gap-2">
             <label className="relative">
               <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <input value={q} onChange={e => setQ(e.target.value)} placeholder="搜索租户、模板或周期"
+              <input value={q} onChange={e => setQ(e.target.value)} placeholder="搜索全部字段"
                 className="w-56 rounded-lg border border-input bg-card pl-8 pr-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring" />
             </label>
             <button onClick={load} title="刷新"

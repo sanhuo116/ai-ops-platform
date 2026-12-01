@@ -3,6 +3,7 @@ import React, { useEffect, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { FolderOpen, Loader2, CheckCircle2, XCircle, Download } from 'lucide-react'
 import { fmtTime } from '../time.js'
+import SearchBox, { useSearch } from '../components/SearchBox.jsx'
 
 export default function KwBatchTasks() {
   const [rows, setRows] = useState([])
@@ -14,12 +15,16 @@ export default function KwBatchTasks() {
     setRows(d.rows || [])
   }, [])
   useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t) }, [load])
+  const { q, setQ, filtered: rowsF } = useSearch(rows)
 
   return (
     <div className="p-6 lg:p-8 max-w-6xl mx-auto space-y-5">
-      <div className="page-header">
-        <h1>任务库 · 批量</h1>
-        <p className="text-sm text-muted-foreground mt-1">历史全部批量任务批次，点开查看每条问句的进度与结果</p>
+      <div className="flex items-center justify-between">
+        <div className="page-header">
+          <h1>任务库 · 批量</h1>
+          <p className="text-sm text-muted-foreground mt-1">历史全部批量任务批次，点开查看每条问句的进度与结果</p>
+        </div>
+        <SearchBox value={q} onChange={setQ} placeholder="搜批次ID/来源/状态…" className="w-60" />
       </div>
 
       <div className="card overflow-hidden">
@@ -38,7 +43,7 @@ export default function KwBatchTasks() {
             {rows.length === 0 && (
               <tr><td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">暂无批次，去「提交入口」导入问句清单</td></tr>
             )}
-            {rows.map(b => {
+            {rowsF.map(b => {
               const Icon = b.status === 'done' ? CheckCircle2 : Loader2
               const cls = b.status === 'done' ? 'bg-success-weak text-success-strong' : 'bg-info-weak text-info-strong'
               const finished = (b.done || 0) + (b.failed || 0)
