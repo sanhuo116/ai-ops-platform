@@ -152,7 +152,9 @@ export default function XjReports() {
                       <div className="font-medium">{r.template}</div>
                       <div className="text-xs text-muted-foreground">{r.skill}</div>
                     </td>
-                    <td className="px-4 py-3 text-muted-foreground">{r.period || `${r.period_start} ~ ${r.period_end}`}</td>
+                    <td className="px-4 py-3 text-muted-foreground">{r.period || `${r.period_start} ~ ${r.period_end}`}
+                      {r.fetch_rows ? <div className="text-[11px] mt-0.5 text-blue-600">取数 租户{r.tenant_id} · {r.period_ym} · {r.fetch_rows} 行</div> : null}
+                    </td>
                     <td className="px-4 py-3 text-muted-foreground">{fmtTime(r.created_at, false)}</td>
                     <td className="px-4 py-3">
                       <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${meta.cls}`}>

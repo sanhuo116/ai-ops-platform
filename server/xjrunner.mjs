@@ -15,6 +15,9 @@ export function ensureDirs() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
 }
 
+// 取数并发防护：同任务 id 的进行中取数 Promise（防重复 spawn 与孤儿重跑）
+const XJ_FETCH_JOBS = new Map();
+
 // 场景 → 执行器。当前已有真实 skill 的场景走 generate_report.py；
 // 暂无 skill 的场景保留扩展点，登记失败原因后置为 failed。
 const EXECUTORS = {
@@ -75,31 +78,39 @@ export async function runRequest(id, log = () => { }) {
       if (!fs.existsSync(qushuScript)) throw new Error(`取数脚本不存在：${qushuScript}`);
       const outDir = path.join(XJ_DATA_DIR, 'fetch', id);
       fs.mkdirSync(outDir, { recursive: true });
-      const logFd0 = fs.openSync(path.join(runDir, 'runner.log'), 'a');
-      fs.writeSync(logFd0, `[fetch] python3 ${qushuScript} --tenants ${tenantId} --period ${periodYm}\n`);
-      const code = await new Promise((resolve) => {
-        const child = spawn('python3', [qushuScript, '--tenants', tenantId, '--period', periodYm, '--out-dir', outDir],
-          { stdio: ['ignore', logFd0, logFd0] });
-        child.on('error', (e) => { fs.writeSync(logFd0, `[fetch-spawn-error] ${e.message}\n`); resolve(-1); });
-        child.on('close', (c) => resolve(c ?? -1));
-      });
-      fs.closeSync(logFd0);
-      if (code !== 0) throw new Error(`通话记录取数失败（qushu-xunjian exit=${code}），详见执行日志`);
+      const existed = fs.readdirSync(outDir).filter(f => f.endsWith('.xlsx'));
+
+      // 产物复用：fetch_outbound.py 仅在逐日对账全部通过后写 Excel，文件存在即完整数据
+      if (existed.length) {
+        log(`[xj ${id}] 复用已有取数产物 ${existed[0]}（跳过重复取数）`);
+      } else {
+        // 并发防护：同一任务已有取数在跑则等待其完成，不重复 spawn
+        if (!XJ_FETCH_JOBS.has(id)) {
+          XJ_FETCH_JOBS.set(id, new Promise((resolve) => {
+            const logFd0 = fs.openSync(path.join(runDir, 'runner.log'), 'a');
+            fs.writeSync(logFd0, `[fetch] python3 ${qushuScript} --tenants ${tenantId} --period ${periodYm}\n`);
+            const child = spawn('python3', [qushuScript, '--tenants', tenantId, '--period', periodYm, '--out-dir', outDir],
+              { stdio: ['ignore', logFd0, logFd0] });
+            child.on('error', (e) => { fs.writeSync(logFd0, `[fetch-spawn-error] ${e.message}\n`); resolve(-1); });
+            child.on('close', (c) => { fs.closeSync(logFd0); resolve(c ?? -1); });
+          }).finally(() => XJ_FETCH_JOBS.delete(id)));
+        }
+        const code = await XJ_FETCH_JOBS.get(id);
+        if (code !== 0) throw new Error(`通话记录取数失败（qushu-xunjian exit=${code}），详见执行日志`);
+      }
       const produced = fs.readdirSync(outDir).filter(f => f.endsWith('.xlsx'));
       if (!produced.length) throw new Error('取数完成但未产出 Excel（对账可能失败）');
       const fetchPath = path.join(outDir, produced[0]);
-      const summary = (() => { try { return fs.readFileSync(path.join(runDir, 'runner.log'), 'utf8'); } catch { return ''; } })();
-      const rowsM = summary.match(/(?:预期|实取)[^\n]*?(\d+)\s*行/g) || [];
+      // 对账行数：从 runner.log 的「完成：N 个租户，共 X 行」提取
+      const logTxt = (() => { try { return fs.readFileSync(path.join(runDir, 'runner.log'), 'utf8'); } catch { return ''; } })();
+      const doneM = [...logTxt.matchAll(/完成：\s*\d+\s*个租户，共\s*(\d+)\s*行/g)].pop();
       updateRequest(id, {
         fetch_path: path.relative(path.join(__dirname, '..'), fetchPath),
-        fetch_log: summary.split('\n').filter(l => /预期|实取|去重|租户/.test(l)).slice(-12).join('\n'),
+        fetch_rows: doneM ? Number(doneM[1]) : null,
+        fetch_log: logTxt.split('\n').filter(l => /预期|实取|完成：|去重/.test(l)).slice(-14).join('\n'),
       });
       callFile = { name: produced[0], size: fs.statSync(fetchPath).size, abs: fetchPath };
-      // 对账行数（fetch_outbound.py stdout 摘要写在 runner.log）
-      const logTxt = fs.readFileSync(path.join(runDir, 'runner.log'), 'utf8');
-      const m = logTxt.match(/(\d+)\s*行[^\n]*$/m) || logTxt.match(/共\s*(\d+)/) || null;
-      if (m) updateRequest(id, { fetch_rows: Number(m[1]) });
-      log(`[xj ${id}] 取数完成：${produced[0]}`);
+      log(`[xj ${id}] 取数完成：${produced[0]}（${doneM ? doneM[1] + ' 行' : '行数见日志'}）`);
     }
 
     if (!callFile) throw new Error('没有可用的通话记录来源（上传文件或租户号取数）');
