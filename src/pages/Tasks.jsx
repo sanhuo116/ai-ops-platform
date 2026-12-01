@@ -58,13 +58,15 @@ export default function Tasks() {
               <th className="text-left font-medium px-4 py-2.5">状态</th>
               <th className="text-left font-medium px-4 py-2.5">当前阶段</th>
               <th className="text-left font-medium px-4 py-2.5">待优化库</th>
+              <th className="text-left font-medium px-4 py-2.5">优化后 Bot（副本）</th>
+              <th className="text-left font-medium px-4 py-2.5">平台同步</th>
               <th className="text-left font-medium px-4 py-2.5">创建时间</th>
               <th className="px-4 py-2.5"></th>
             </tr>
           </thead>
           <tbody>
             {tasks.length === 0 && (
-              <tr><td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">暂无任务，点右上角「新建巡检任务」开始</td></tr>
+              <tr><td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">暂无任务，点右上角「新建巡检任务」开始</td></tr>
             )}
             {tasks.map(t => {
               const meta = STATUS_META[t.status] || STATUS_META.queued
@@ -91,11 +93,25 @@ export default function Tasks() {
                     {t.status === 'failed' && <div className="text-xs text-destructive mt-1">{(t.error || '').slice(0, 60)}</div>}
                   </td>
                   <td className="px-4 py-3 font-medium">{t.status === 'done' ? `${t.optCount ?? '—'} 条` : '—'}</td>
+                  <td className="px-4 py-3">
+                    <div className="text-xs font-medium mono">{t.export_bot_id || '—'}</div>
+                    <div className="text-xs text-muted-foreground truncate max-w-40">{t.export_bot_name || ''}</div>
+                  </td>
+                  <td className="px-4 py-3"><SyncBadge status={t.sync_status} detail={t.sync_detail} /></td>
                   <td className="px-4 py-3 text-xs text-muted-foreground mono">{fmtTime(t.created_at)}</td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right space-x-2">
                     {t.status === 'done' && (
-                      <button className="text-xs text-accent-foreground hover:underline"
-                        onClick={e => { e.stopPropagation(); nav(`/tasks/${t.id}`) }}>查看</button>
+                      <>
+                        {t.export_bot_id && (
+                          <button className="text-xs text-accent-foreground hover:underline disabled:opacity-50"
+                            disabled={t.sync_status === 'pending'}
+                            onClick={e => { e.stopPropagation(); syncTask(t.id) }}>
+                            {t.sync_status === 'pending' ? '同步中…' : '同步到平台'}
+                          </button>
+                        )}
+                        <button className="text-xs text-accent-foreground hover:underline"
+                          onClick={e => { e.stopPropagation(); nav(`/tasks/${t.id}`) }}>查看</button>
+                      </>
                     )}
                   </td>
                 </tr>
@@ -106,6 +122,28 @@ export default function Tasks() {
       </div>
     </div>
   )
+}
+
+// 平台同步状态徽标
+const SYNC_META = {
+  synced: { label: '已同步', cls: 'bg-success-weak text-success-strong' },
+  pending: { label: '待同步', cls: 'bg-warning-weak text-warning-strong' },
+  failed: { label: '同步失败', cls: 'bg-destructive-weak text-destructive-strong' },
+}
+
+function SyncBadge({ status, detail }) {
+  const m = SYNC_META[status]
+  if (!m) return <span className="text-xs text-muted-foreground">—</span>
+  return (
+    <div>
+      <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${m.cls}`}>{m.label}</span>
+      {detail && <div className="text-xs text-muted-foreground mt-1 max-w-44 truncate" title={detail}>{detail}</div>}
+    </div>
+  )
+}
+
+async function syncTask(id) {
+  await apiFetch(`/api/tasks/${id}/sync`, { method: 'POST' })
 }
 
 function NewTask({ onDone }) {

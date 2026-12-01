@@ -600,6 +600,10 @@ export async function runTask(taskId, task, io) {
       bundle = r.bundle;
       // 复制层：bot 若经跨租户复制导出，sceneInfo.companyId 是副本归属（67966），不可用于取数回填
       if (r.copyNote) log(r.copyNote);
+      if (r.exportBotId) updateTask(taskId, {
+        export_bot_id: String(r.exportBotId),
+        export_bot_name: r.bundle?.robot?.name || '',
+      });
       if (!r.copyNote && !task.company_id && bundle.sceneInfo?.companyId) task.company_id = String(bundle.sceneInfo.companyId);
     }
 
@@ -667,6 +671,17 @@ export async function runTask(taskId, task, io) {
 
     updateTask(taskId, { status: 'done', stage: 'done', progress: 100, stage_detail: `完成：待优化库 ${opt.rows.length} 条` });
     log(`任务完成：待优化库 ${opt.rows.length} 条`);
+
+    // ---- 5) 平台同步：把优化写回复制的 bot（best-effort，不阻塞任务状态）----
+    if (opt.rows.length) {
+      try {
+        const { syncTaskFromStore } = await import('./psync.mjs');
+        const r = await syncTaskFromStore(taskId, log);
+        log(`平台同步：成功 ${r.synced} / 失败 ${r.failed} / 跳过 ${r.skipped}`);
+      } catch (se) {
+        log(`平台同步：${String(se.message || se).slice(0, 80)}（可稍后在任务库重试）`);
+      }
+    }
     return { ok: true, rows: opt.rows.length };
   } catch (e) {
     updateTask(taskId, { status: 'failed', error: String(e.message || e).slice(0, 500) });

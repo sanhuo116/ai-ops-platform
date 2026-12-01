@@ -1,7 +1,7 @@
 import { apiFetch } from '../platform.js'
 import React, { useEffect, useState, useCallback } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { ArrowLeft, RefreshCw, Loader2, Download, Search } from 'lucide-react'
+import { ArrowLeft, RefreshCw, Loader2, Download, Search, CloudUpload, Copy } from 'lucide-react'
 
 const STAGE_LABEL = { pending: '排队', export: '话术包导出', fetch: '通话取数', audit: '巡检', optimize: '生成待优化库', done: '完成' }
 const ACTION_META = {
@@ -12,6 +12,16 @@ const ACTION_META = {
   review: { label: '复核', cls: 'bg-info-weak text-info-strong' },
 }
 const SOURCE_META = { branch: '垒土-分支正则库', question: '垒土-问题正则库', kb: '知识库' }
+const SYNC_ROW_META = {
+  synced: { label: '已写入', cls: 'bg-success-weak text-success-strong' },
+  failed: { label: '失败', cls: 'bg-destructive-weak text-destructive-strong' },
+  skipped: { label: '跳过', cls: 'bg-secondary text-secondary-foreground' },
+}
+const SYNC_TASK_META = {
+  synced: { label: '已同步', cls: 'bg-success-weak text-success-strong' },
+  pending: { label: '待同步', cls: 'bg-warning-weak text-warning-strong' },
+  failed: { label: '同步失败', cls: 'bg-destructive-weak text-destructive-strong' },
+}
 
 export default function TaskDetail() {
   const { id } = useParams()
@@ -21,7 +31,9 @@ export default function TaskDetail() {
   const [total, setTotal] = useState(0)
   const [q, setQ] = useState('')
   const [source, setSource] = useState('')
+  const [syncRows, setSyncRows] = useState({})
   const [busy, setBusy] = useState(false)
+  const [syncing, setSyncing] = useState(false)
 
   const load = useCallback(async () => {
     const t = await (await apiFetch(`/api/tasks/${id}`)).json()
@@ -31,6 +43,10 @@ export default function TaskDetail() {
       if (r.ok) setReport(await r.json())
       const o = await (await apiFetch(`/api/tasks/${id}/optimizations?q=${encodeURIComponent(q)}&source=${source}&limit=500`)).json()
       setRows(o.rows); setTotal(o.total)
+      const s = await (await apiFetch(`/api/tasks/${id}/sync-results`)).json()
+      const m = {}
+      for (const x of (s.rows || [])) m[x.seq] = x
+      setSyncRows(m)
     }
   }, [id, q, source])
 
@@ -50,6 +66,12 @@ export default function TaskDetail() {
     setBusy(true)
     await apiFetch(`/api/tasks/${id}/rerun`, { method: 'POST' })
     setReport(null); await load(); setBusy(false)
+  }
+
+  const doSync = async () => {
+    setSyncing(true)
+    await apiFetch(`/api/tasks/${id}/sync`, { method: 'POST' })
+    setTimeout(() => { load(); setSyncing(false) }, 1200)
   }
 
   const exportCsv = () => {
@@ -92,9 +114,18 @@ export default function TaskDetail() {
         </div>
         <div className="flex items-center gap-2">
           {task.status === 'done' && (
-            <button onClick={exportCsv} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm hover:bg-secondary">
-              <Download size={15} /> 导出 CSV
-            </button>
+            <>
+              <button onClick={exportCsv} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm hover:bg-secondary">
+                <Download size={15} /> 导出 CSV
+              </button>
+              {task.export_bot_id && (
+                <button onClick={doSync} disabled={syncing || task.sync_status === 'pending'}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm hover:bg-secondary disabled:opacity-50">
+                  {syncing || task.sync_status === 'pending' ? <Loader2 size={15} className="animate-spin" /> : <CloudUpload size={15} />}
+                  {task.sync_status === 'pending' ? '同步中…' : '同步到平台'}
+                </button>
+              )}
+            </>
           )}
           <button onClick={rerun} disabled={busy || task.status === 'running'}
             className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
@@ -102,6 +133,27 @@ export default function TaskDetail() {
           </button>
         </div>
       </div>
+
+      {/* 副本 bot 面板 */}
+      {task.export_bot_id && (
+        <div className="card p-4 flex flex-wrap items-center gap-x-6 gap-y-2">
+          <div className="flex items-center gap-2 text-sm">
+            <Copy size={14} className="text-muted-foreground" />
+            <span className="text-muted-foreground">优化后 Bot（副本，公安SaaS测试账号）：</span>
+            <span className="mono font-medium">{task.export_bot_id}</span>
+          </div>
+          {task.export_bot_name && <div className="text-sm text-muted-foreground mono truncate max-w-md">{task.export_bot_name}</div>}
+          {(() => {
+            const m = SYNC_TASK_META[task.sync_status]
+            return m ? (
+              <div className="ml-auto flex items-center gap-2">
+                <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${m.cls}`}>{m.label}</span>
+                {task.sync_detail && <span className="text-xs text-muted-foreground">{task.sync_detail}</span>}
+              </div>
+            ) : null
+          })()}
+        </div>
+      )}
 
       {task.status === 'running' && (
         <div className="card p-5">
@@ -183,11 +235,12 @@ export default function TaskDetail() {
                   <th className="text-left font-medium px-3 py-2.5 min-w-[240px]">优化后正则</th>
                   <th className="text-left font-medium px-3 py-2.5">动作</th>
                   <th className="text-left font-medium px-3 py-2.5">句次</th>
+                  <th className="text-left font-medium px-3 py-2.5">同步</th>
                   <th className="text-left font-medium px-3 py-2.5 min-w-[240px]">证据</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">无匹配记录</td></tr>}
+                {rows.length === 0 && <tr><td colSpan={9} className="px-4 py-8 text-center text-muted-foreground">无匹配记录</td></tr>}
                 {rows.map(r => (
                   <tr key={r.seq} className="border-t border-border align-top hover:bg-secondary/20">
                     <td className="px-3 py-3 mono text-muted-foreground">{r.seq}</td>
@@ -211,6 +264,19 @@ export default function TaskDetail() {
                       </span>
                     </td>
                     <td className="px-3 py-3 mono">{r.hits || '—'}</td>
+                    <td className="px-3 py-3">
+                      {(() => {
+                        const s = syncRows[r.seq]
+                        if (!s) return <span className="text-xs text-muted-foreground">—</span>
+                        const m = SYNC_ROW_META[s.status] || {}
+                        return (
+                          <div title={s.msg || ''}>
+                            <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${m.cls || 'bg-secondary'}`}>{m.label || s.status}</span>
+                            {s.status === 'failed' && s.msg && <div className="text-xs text-destructive mt-1 max-w-32 truncate">{s.msg}</div>}
+                          </div>
+                        )
+                      })()}
+                    </td>
                     <td className="px-3 py-3 text-xs text-muted-foreground max-w-[300px]">{r.evidence}</td>
                   </tr>
                 ))}

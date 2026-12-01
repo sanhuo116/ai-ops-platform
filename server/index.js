@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  getTask, listTasks, getLib, getLibKeywords, getOptimizations, countOptimizations,
+  getTask, listTasks, getLib, getLibKeywords, getOptimizations, countOptimizations, getSyncResults,
   loadSeedLib, db, createTask,
 } from './store.mjs';
 import { runTask, listLibForAudit } from './pipeline.mjs';
@@ -196,9 +196,27 @@ route('POST', /^\/api\/tasks\/([\w-]+)\/rerun$/, m => {
   return ok({ id: m[1], rerun: true });
 });
 
+// 平台同步：把待优化库写回复制的 bot（公安saas测试账号）
+route('POST', /^\/api\/tasks\/([\w-]+)\/sync$/, m => {
+  const t = getTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  if (t.status !== 'done') return bad('任务未完成，无法同步');
+  import('./psync.mjs').then(({ syncTaskFromStore }) => {
+    setTimeout(() => {
+      syncTaskFromStore(m[1], x => console.log(`[sync ${m[1]}]`, x)).catch(e => console.error(`[sync ${m[1]}]`, e.message));
+    }, 50);
+  });
+  return ok({ id: m[1], syncing: true });
+});
+
 route('GET', /^\/api\/tasks\/([\w-]+)\/optimizations$/, (m, _b, q) => {
   const rows = getOptimizations(m[1], { q: q.get('q') || '', source: q.get('source') || '', limit: Math.min(2000, Number(q.get('limit') || 500)) });
   return ok({ rows, total: countOptimizations(m[1]) });
+});
+
+// 每条优化的平台同步结果
+route('GET', /^\/api\/tasks\/([\w-]+)\/sync-results$/, m => {
+  return ok({ rows: getSyncResults(m[1]) });
 });
 
 route('GET', /^\/api\/tasks\/([\w-]+)\/report$/, m => {

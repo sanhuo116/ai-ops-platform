@@ -99,6 +99,34 @@ for (const col of ['export_bot_id TEXT', 'export_bot_name TEXT', 'sync_status TE
   try { db.exec(`ALTER TABLE tasks ADD COLUMN ${col}`); } catch { /* 已存在 */ }
 }
 
+// —— 每条优化的平台同步结果 ——
+db.exec(`
+CREATE TABLE IF NOT EXISTS sync_results (
+  task_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  status TEXT NOT NULL,          -- synced|failed|skipped
+  msg TEXT,
+  kb_id TEXT,
+  regex TEXT,
+  updated_at TEXT,
+  PRIMARY KEY (task_id, seq)
+);
+`);
+
+export function clearSyncResults(taskId) {
+  db.prepare('DELETE FROM sync_results WHERE task_id=?').run(taskId);
+}
+
+export function addSyncResult(taskId, row) {
+  db.prepare(`INSERT OR REPLACE INTO sync_results (task_id,seq,status,msg,kb_id,regex,updated_at)
+              VALUES (?,?,?,?,?,?,?)`)
+    .run(taskId, row.seq, row.status, row.msg || '', row.kb_id ? String(row.kb_id) : '', row.regex || '', now());
+}
+
+export function getSyncResults(taskId) {
+  return db.prepare('SELECT * FROM sync_results WHERE task_id=? ORDER BY seq').all(taskId);
+}
+
 export function now() {
   return new Date().toISOString().replace('T', ' ').slice(0, 19);
 }
@@ -159,10 +187,12 @@ export function updateTask(id, fields) {
   const cur = getTask(id);
   if (!cur) return;
   const merged = { ...cur, ...fields, updated_at: now() };
-  db.prepare(`UPDATE tasks SET status=?,stage=?,stage_detail=?,progress=?,bot_name=?,error=?,updated_at=?
+  db.prepare(`UPDATE tasks SET status=?,stage=?,stage_detail=?,progress=?,bot_name=?,error=?,updated_at=?,
+              export_bot_id=?,export_bot_name=?,sync_status=?,sync_detail=?
               WHERE id=?`)
     .run(merged.status, merged.stage, merged.stage_detail ?? '', merged.progress ?? 0,
-         merged.bot_name ?? '', merged.error ?? '', merged.updated_at, id);
+         merged.bot_name ?? '', merged.error ?? '', merged.updated_at,
+         merged.export_bot_id ?? null, merged.export_bot_name ?? null, merged.sync_status ?? null, merged.sync_detail ?? null, id);
 }
 
 export function getTask(id) {
