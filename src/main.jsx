@@ -153,7 +153,7 @@ function Shell({ children }) {
 
   return (
     <div className="flex h-full">
-      <aside className="w-56 shrink-0 border-r border-sidebar-border bg-sidebar hidden lg:flex flex-col">
+      <aside className="w-60 shrink-0 border-r border-sidebar-border bg-sidebar hidden lg:flex flex-col">
         <div className="flex items-center gap-2.5 px-5 py-[18px] border-b border-sidebar-border">
           <img src={appPath('/favicon.svg')} alt="logo" className="h-8 w-8 rounded-[10px] shadow-sm" />
           <div className="min-w-0">
@@ -161,42 +161,42 @@ function Shell({ children }) {
             <div className="text-[11px] text-muted-foreground truncate">话术质量运营平台</div>
           </div>
         </div>
-        <nav className="flex-1 px-3 py-3 space-y-3 overflow-auto">
+        <nav className="flex-1 px-3 py-3 space-y-4 overflow-auto">
           {navGroups.map(g => (
             <div key={g.label}>
               {/* 一级模块标题：点击折叠/展开 */}
               <button onClick={() => toggle(g.label)}
-                className="group w-full flex items-center gap-1.5 px-3 py-1 text-left text-[12px] font-bold tracking-wide text-foreground/80 hover:text-foreground transition">
-                {g.icon && <g.icon size={13} className="shrink-0" />}
+                className="group w-full flex items-center gap-1.5 px-3 py-1.5 text-left text-[14px] font-bold tracking-wide text-foreground hover:text-foreground transition">
+                {g.icon && <g.icon size={15} className="shrink-0" />}
                 <span className="flex-1 truncate">{g.label}</span>
-                <ChevronDown size={13}
+                <ChevronDown size={14}
                   className={`shrink-0 opacity-60 transition-transform duration-200 ${openSet[g.label] ? '' : '-rotate-90'}`} />
               </button>
               {/* 二级：子模块（label + items） */}
               {openSet[g.label] && (
-                <div className="mt-1 ml-[14px] space-y-2.5 border-l border-sidebar-border pl-1.5">
+                <div className="mt-1.5 ml-[10px] space-y-2.5 border-l border-sidebar-border pl-1.5">
                   {(g.children || []).map(sub => (
                     <div key={sub.label}>
                       {/* 二级子模块标题：点击折叠/展开 */}
                       <button onClick={() => toggle(`${g.label}/${sub.label}`)}
-                        className="group w-full flex items-center gap-1.5 px-2.5 py-1 text-left text-[11px] font-semibold text-muted-foreground hover:text-foreground transition">
-                        {sub.icon && <sub.icon size={11} className="shrink-0" />}
+                        className="group w-full flex items-center gap-1.5 px-2.5 py-1 text-left text-[13px] font-semibold text-foreground/85 hover:text-foreground transition">
+                        {sub.icon && <sub.icon size={13} className="shrink-0" />}
                         <span className="flex-1 truncate">{sub.label}</span>
-                        <ChevronDown size={11}
+                        <ChevronDown size={12}
                           className={`shrink-0 opacity-60 transition-transform duration-200 ${openSet[`${g.label}/${sub.label}`] ? '' : '-rotate-90'}`} />
                       </button>
                       {openSet[`${g.label}/${sub.label}`] && (
                         <div className="mt-0.5 space-y-px">
                           {sub.items.map(n => (
                             <NavLink key={n.to} to={n.to} end={n.end}
-                              className={({ isActive }) => `relative flex items-center gap-2 rounded-lg px-2.5 py-[5px] text-[12.5px] transition
+                              className={({ isActive }) => `relative flex items-center gap-2 rounded-lg px-2.5 py-[5px] text-[12px] transition
                                 ${isActive
                                   ? 'bg-sidebar-accent text-sidebar-accent-foreground font-medium'
                                   : 'text-muted-foreground hover:bg-secondary hover:text-foreground'}`}>
                               {({ isActive }) => (
                                 <>
                                   {isActive && <span className="absolute -left-[7px] top-1/2 -translate-y-1/2 h-3.5 w-[2px] rounded-full bg-primary" />}
-                                  <n.icon size={12.5} className="shrink-0" />
+                                  <n.icon size={12} className="shrink-0" />
                                   <span className="truncate">{n.label}</span>
                                 </>
                               )}
