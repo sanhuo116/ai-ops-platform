@@ -28,20 +28,34 @@ CREATE INDEX IF NOT EXISTS idx_xj_req_status ON xj_requests(status);
 CREATE INDEX IF NOT EXISTS idx_xj_req_tenant ON xj_requests(tenant);
 `);
 
+// 取数链路字段（qushu-xunjian）：租户号 + 月份 + 取数产物（兼容既有库增量加列）
+for (const [col, ddl] of [
+  ['tenant_id', 'TEXT'],        // 租户号（DLC company_id），如 97714
+  ['period_ym', 'TEXT'],        // 月份 yyyyMM，如 202610
+  ['fetch_path', 'TEXT'],       // 取数产出的 Excel 相对路径
+  ['fetch_rows', 'INTEGER'],    // 取数行数（对账）
+  ['fetch_log', 'TEXT'],        // 取数脚本 stdout 摘要（对账记录）
+]) {
+  try { db.exec(`ALTER TABLE xj_requests ADD COLUMN ${col} ${ddl}`); } catch { /* 已存在 */ }
+}
+
 const now = () => new Date().toISOString();
 
 export function createRequest(id, data) {
   db.prepare(`
     INSERT INTO xj_requests (id, tenant, scenario, template_id, template, skill, task_name,
-      period_start, period_end, period, remarks, status, stage, files, created_at, updated_at)
+      period_start, period_end, period, remarks, status, stage, files, created_at, updated_at,
+      tenant_id, period_ym)
     VALUES (@id, @tenant, @scenario, @templateId, @template, @skill, @taskName,
-      @periodStart, @periodEnd, @period, @remarks, 'processing', 'queued', @files, @t, @t)
-  `).run({ ...data, id, t: now() });
+      @periodStart, @periodEnd, @period, @remarks, 'processing', 'queued', @files, @t, @t,
+      @tenantId, @periodYm)
+  `).run({ tenantId: null, periodYm: null, ...data, id, t: now() });
   return getRequest(id);
 }
 
 export function updateRequest(id, fields) {
-  const allowed = ['status', 'stage', 'error', 'report_path', 'report_name', 'executor_log', 'period'];
+  const allowed = ['status', 'stage', 'error', 'report_path', 'report_name', 'executor_log', 'period',
+    'fetch_path', 'fetch_rows', 'fetch_log'];
   const keys = Object.keys(fields).filter(k => allowed.includes(k));
   if (!keys.length) return;
   db.prepare(`UPDATE xj_requests SET ${keys.map(k => `${k} = @${k}`).join(', ')}, updated_at = @t WHERE id = @id`)

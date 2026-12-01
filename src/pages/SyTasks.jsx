@@ -3,6 +3,7 @@ import { apiFetch, appPath } from '../platform.js'
 import { useState, useEffect } from 'react'
 import { Link, useParams, useNavigate } from 'react-router-dom'
 import { ArrowLeft, RefreshCw, Download, FileSpreadsheet, FileText, Loader2, CheckCircle2, XCircle, Clock, FlaskConical } from 'lucide-react'
+import { fmtTime } from '../time.js'
 
 const STAGE_LABEL = {
   pending: '排队中', import: '通话记录导入', bundle: '话术包导出', engine: '引擎构建',
@@ -66,7 +67,7 @@ export default function SyTasks() {
                 {t.id} · {t.stage_detail || STAGE_LABEL[t.stage] || ''} {t.error ? `· ${t.error.slice(0, 60)}` : ''}
               </div>
             </div>
-            <div className="text-xs text-muted-foreground shrink-0">{(t.created_at || '').slice(0, 16).replace('T', ' ')}</div>
+            <div className="text-xs text-muted-foreground shrink-0">{fmtTime(t.created_at, false)}</div>
           </Link>
         ))}
       </div>

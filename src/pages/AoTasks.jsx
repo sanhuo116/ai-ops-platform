@@ -3,6 +3,7 @@ import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Bot, ChevronLeft, Loader2, RefreshCw, CheckCircle2, XCircle, AlertTriangle, FlaskConical, RotateCcw, FileSearch } from 'lucide-react'
+import { fmtTime } from '../time.js'
 
 const STAGE_LABEL = { export: '配置基线', evidence: '问题输入', ledger: '政策台账', casebank: '测试集', freeze: '冻结', run: '真实跑测', review: '逐案归因', done: '完成' }
 const REG_BADGE = {
@@ -46,7 +47,7 @@ export default function AoTasks() {
                       : t.status === 'failed' ? <span className="badge bg-red-50 text-red-700">失败</span>
                         : t.status === 'running' ? <span className="badge bg-blue-50 text-blue-700">执行中</span> : <span className="badge">排队</span>}
                   </td>
-                  <td className="px-3 py-2 text-xs text-slate-400">{t.created_at}</td>
+                  <td className="px-3 py-2 text-xs text-slate-400">{fmtTime(t.created_at)}</td>
                 </tr>
               ))}
             </tbody>
@@ -163,7 +164,7 @@ export function AoRegression() {
                       {/AUTH_REQUIRED|会话过期|登录/.test(r.error || '') && <> · <a href={appPath('/planet/qr')} target="_blank" className="underline text-blue-600">扫码验证 →</a></>}
                     </div>}
                   </td>
-                  <td className="px-3 py-2 text-xs text-slate-400">{r.created_at}</td>
+                  <td className="px-3 py-2 text-xs text-slate-400">{fmtTime(r.created_at)}</td>
                   <td className="px-3 py-2">{['error', 'fail', 'blocked'].includes(r.status) && (
                     <button className="btn-ghost text-xs flex items-center gap-1" onClick={async () => { await apiFetch(`/api/ao/regressions/${r.id}/retry`, { method: 'POST' }); load() }}><RotateCcw className="w-3.5 h-3.5" />重试</button>
                   )}</td>

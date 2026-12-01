@@ -3,6 +3,7 @@ import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Sparkles, RefreshCw, Download, FileSpreadsheet, FileText, ChevronLeft, CheckCircle2, AlertTriangle, Clock, Loader2 } from 'lucide-react'
+import { fmtTime } from '../time.js'
 
 const STATUS_BADGE = {
   done: ['bg-emerald-50 text-emerald-700', '完成'],
@@ -59,7 +60,7 @@ export default function XsTasks() {
                     )}
                   </td>
                   <td className="px-3 py-2"><Badge status={t.status} /></td>
-                  <td className="px-3 py-2 text-xs text-slate-400">{t.created_at}</td>
+                  <td className="px-3 py-2 text-xs text-slate-400">{fmtTime(t.created_at)}</td>
                   <td className="px-3 py-2 text-xs text-slate-500 max-w-[180px] truncate">{t.status === 'failed' ? (t.error || '') : (t.stage_detail || '')}</td>
                 </tr>
               ))}

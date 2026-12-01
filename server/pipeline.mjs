@@ -18,19 +18,201 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // ---------------- 话术包导出（huashubao 口径，经本机 Chrome CDP） ----------------
 const CDP = 'http://127.0.0.1:9222';
 
+async function cdpPageUrl(pg) {
+  // 通过 CDP 查询页面真实 URL（标签页对象里的 url 可能停在初始值）
+  try {
+    const ws = new WebSocket(pg.webSocketDebuggerUrl);
+    const url = await new Promise((resolve, reject) => {
+      const t = setTimeout(() => { try { ws.close(); } catch { } reject(new Error('timeout')); }, 5000);
+      ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'location.href', returnByValue: true } }));
+      ws.onmessage = e => {
+        const d = JSON.parse(e.data);
+        if (d.id === 1) { clearTimeout(t); ws.close(); resolve(d.result?.result?.value || ''); }
+      };
+      ws.onerror = () => { clearTimeout(t); reject(new Error('ws error')); };
+    });
+    return url;
+  } catch { return pg.url || ''; }
+}
+
 async function cdpOpen(botId, tenant) {
-  // 打开编辑端 iframe（无验证码）；登录态来自本机 Chrome
+  // 在指定租户域内复用/打开控制台页（botId 为空 → 打开 botlab 列表页）；登录态来自本机 Chrome
+  const want = t => t.type === 'page' && (t.url || '').includes(`${tenant}.cos.byai.com`)
+    && (botId ? (t.url || '').includes(`bot-gui/${botId}`) : true);
   const list = await (await fetch(`${CDP}/json/list`)).json();
-  let pg = list.find(t => t.type === 'page' && (t.url || '').includes(`bot-gui/${botId}`));
+  let pg = list.find(want);
   if (!pg) {
-    tenant = tenant || await detectTenant();
-    if (!tenant) throw new Error('无法确定话术租户号：请在本机 Chrome 登录百应后台（cos.byai.com），或在任务参数里填写话术租户号');
-    const url = `https://${tenant}.cos.byai.com/voice-bot/bot-gui/${botId}/flow/dev`;
+    if (!tenant) throw new Error('无法确定话术租户号：请在本机 Chrome 登录百应后台（cos.byai.com）');
+    const url = botId
+      ? `https://${tenant}.cos.byai.com/voice-bot/bot-gui/${botId}/flow/dev`
+      : `https://${tenant}.cos.byai.com/voice-bot/botlab`;
     const nt = await (await fetch(`${CDP}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' })).json();
     pg = nt;
-    await sleep(4000);
+    await sleep(6000);
+  }
+  // 校验页面真实加载状态（防 chrome-error / 登录页静默失败）
+  const real = await cdpPageUrl(pg);
+  if (/^chrome-error:/i.test(real)) {
+    try { await fetch(`${CDP}/json/close/${pg.id}`, { method: 'PUT' }); } catch { }
+    throw new Error(`话术后台页面加载失败（${tenant}.cos.byai.com 不可达）：请检查话术租户号与本机网络`);
+  }
+  if (/cos-tcs\.byai\.com\/login/i.test(real)) {
+    try { await fetch(`${CDP}/json/close/${pg.id}`, { method: 'PUT' }); } catch { }
+    const err = new Error('GONG_LOGIN_NEEDED');
+    err.code = 'GONG_LOGIN_NEEDED';
+    throw err;
   }
   return pg;
+}
+
+// 经工作台跨租户读源 bot 信息（console 域对异租户 bot 显示"无权查看"，workbench boss 接口可读）
+async function readSrcBotViaWorkbench(botId) {
+  const wList = await fetch(`${CDP}/json/list`).then(r => r.json());
+  const wb = wList.find(t => t.type === 'page' && (t.url || '').includes('sh.planet.byai.com'));
+  if (!wb) return null;
+  const ws = new WebSocket(wb.webSocketDebuggerUrl);
+  let id = 0; const pend = new Map();
+  const send = (m, p = {}) => new Promise(r => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method: m, params: p })); });
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('ws')); });
+  ws.onmessage = e => { const d = JSON.parse(e.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } };
+  const ev = async js => { const r = await send('Runtime.evaluate', { expression: `(async()=>{${js}})()`, returnByValue: true, awaitPromise: true }); return r.result?.result?.value; };
+  try {
+    const raw = await ev(`
+      const r = await fetch('https://sh.planet.byai.com/bygw/api/boss/robot/info?robotDefId=${botId}', { credentials: 'include', headers: { 'Accept': 'application/json' } });
+      return await r.text();
+    `);
+    const j = JSON.parse(raw);
+    return j?.code === 200 ? j.data : null;
+  } catch { return null; } finally { try { ws.close(); } catch { } }
+}
+
+// 经工作台 boss 接口跨租户复制 bot 到指定租户（copy 走 query，必须带 targetCompanyId + isCustomizeScene）
+async function copyBotViaWorkbench(srcBotId, srcName, srcType, targetCompanyId, log = () => { }) {
+  const wList = await fetch(`${CDP}/json/list`).then(r => r.json());
+  const wb = wList.find(t => t.type === 'page' && (t.url || '').includes('sh.planet.byai.com'));
+  if (!wb) throw new Error('工作台页签不存在：请先在调试 Chrome 登录 https://sh.planet.byai.com');
+  const ws = new WebSocket(wb.webSocketDebuggerUrl);
+  let id = 0; const pend = new Map();
+  const send = (m, p = {}) => new Promise(r => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method: m, params: p })); });
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('ws 连接失败')); });
+  ws.onmessage = e => { const d = JSON.parse(e.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } };
+  const ev = async js => {
+    const r = await send('Runtime.evaluate', { expression: `(async()=>{${js}})()`, returnByValue: true, awaitPromise: true });
+    if (r.result?.exceptionDetails) throw new Error((r.result.exceptionDetails.exception?.description || '').slice(0, 200));
+    return r.result?.result?.value;
+  };
+  try {
+    const loc = await ev('return location.href');
+    if (/\/login/i.test(loc)) throw new Error('工作台未登录：请在调试 Chrome 登录 https://sh.planet.byai.com 后重试');
+    // 每次任务独立副本：名称带时间戳，避免重名冲突
+    const newName = `${srcName}-平台副本-${Date.now().toString(36)}`;
+    const q = `sourceRobotDefId=${srcBotId}&robotType=${srcType}&newRobotName=${encodeURIComponent(newName)}&environment=dev&isCustomizeScene=true&targetCompanyId=${targetCompanyId}`;
+    log(`工作台发起跨租户复制：${srcBotId}「${srcName}」→ 租户 ${targetCompanyId}，新名称「${newName}」（接口同步等待易 504，页面内不阻塞等待）`);
+    // boss copy 同步等待复制完成，大 bot 会撞网关 60s 超时 → 页面上下文发请求但不 await 完成态，
+    // 立即返回进入轮询；新 botId 以「租户 robot/list 出现的新副本」判定
+    await ev(`
+      window.__copyResp = null;
+      fetch('https://sh.planet.byai.com/bygw/api/boss/robot/copy?${q}', { credentials: 'include', method: 'POST', headers: { 'Accept': 'application/json' } })
+        .then(r => r.text()).then(t => { window.__copyResp = t; }).catch(e => { window.__copyResp = 'ERR:' + String(e); });
+      return 'copy fired';
+    `);
+    // 先等 8 秒看是否有快速响应（小 bot 秒完成）
+    for (let i = 0; i < 4; i++) {
+      await new Promise(r2 => setTimeout(r2, 2000));
+      const fast = await ev(`return window.__copyResp;`);
+      if (fast && fast !== 'ERR:...') {
+        if (/\\"code\\":200|"code":200/.test(fast) && /data/.test(fast)) {
+          try { const j = JSON.parse(fast); if (j.code === 200 && j.data) return { newBotId: Number(j.data), newName }; } catch { }
+        }
+        if (/504|Gateway/i.test(fast)) break;   // 超时 → 进入列表轮询
+        if (/code\\?":(?!200)/.test(fast)) {
+          const m = fast.match(/"resultMsg":"([^"]+)"/);
+          throw new Error(`复制失败：${m ? m[1] : fast.slice(0, 160)}`);
+        }
+      }
+    }
+    // 轮询目标租户 robot/list：找 newest 且名称匹配的副本
+    return { pendingName: newName };
+  } finally { try { ws.close(); } catch { } }
+}
+
+// 公安SaaS测试账号（companyId 67966）控制台会话：工作台免登码 → 控制台页 → robot/list 校验
+// 链路：sh.planet.byai.com（需已登录）→ tabTokenCode（5 分钟有效）→ {companyLoginUrl}/?tabTokenCode=... → 会话建立
+async function gongConsoleSession(companyId, log = () => { }) {
+  const wList = await fetch(`${CDP}/json/list`).then(r => r.json());
+  let wb = wList.find(t => t.type === 'page' && (t.url || '').includes('sh.planet.byai.com'));
+  if (!wb) {
+    wb = await (await fetch(`${CDP}/json/new?${encodeURIComponent('https://sh.planet.byai.com/byplanet/customer/manage')}`, { method: 'PUT' })).json();
+    await sleep(8000);
+  }
+  const mk = async pg => {
+    const ws = new WebSocket(pg.webSocketDebuggerUrl);
+    let id = 0; const pend = new Map();
+    const send = (m, p = {}) => new Promise(r => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method: m, params: p })); });
+    await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('ws 连接失败')); });
+    ws.onmessage = e => { const d = JSON.parse(e.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } };
+    const ev = async js => {
+      const r = await send('Runtime.evaluate', { expression: `(async()=>{${js}})()`, returnByValue: true, awaitPromise: true });
+      if (r.result?.exceptionDetails) throw new Error((r.result.exceptionDetails.exception?.description || '页面执行异常').slice(0, 200));
+      return r.result?.result?.value;
+    };
+    return { ws, send, ev };
+  };
+  // 1) 工作台取免登码
+  const P = await mk(wb);
+  let tokenData;
+  try {
+    const loc = await P.ev('return location.href');
+    if (/\/login/i.test(loc)) {
+      const err = new Error(`工作台未登录：请在调试 Chrome 登录 https://sh.planet.byai.com（客户中心租户 67966 = 公安SaaS测试账号），完成后重新提交任务`);
+      err.code = 'WORKBENCH_LOGIN_NEEDED';
+      throw err;
+    }
+    const raw = await P.ev(`
+      const r = await fetch('https://sh.planet.byai.com/bygw/api/planets/boss/free/login/tabTokenCode/get?companyId=${companyId}&locale=zh&tabLoginType=2', { credentials: 'include', headers: { 'Accept': 'application/json' } });
+      return await r.text();
+    `);
+    tokenData = JSON.parse(raw);
+    if (!tokenData?.data?.tabTokenCode) throw new Error(`免登码获取失败：${String(raw).slice(0, 160)}`);
+    log(`工作台免登码获取成功（5 分钟有效）→ 控制台域 ${tokenData.data.companyLoginUrl}`);
+  } finally { try { P.ws.close(); } catch { } }
+  // 2) 控制台免登（复用同域页签或新开）
+  const domain = tokenData.data.companyLoginUrl;
+  const freeUrl = `https://${domain}/?tabTokenCode=${tokenData.data.tabTokenCode}`;
+  const cList = await fetch(`${CDP}/json/list`).then(r => r.json());
+  let pg = cList.find(t => t.type === 'page' && (t.url || '').includes(domain));
+  if (pg) {
+    const C = await mk(pg);
+    await C.send('Page.navigate', { url: freeUrl });
+    await sleep(8000);
+    try { C.ws.close(); } catch { }
+  } else {
+    pg = await (await fetch(`${CDP}/json/new?${encodeURIComponent(freeUrl)}`, { method: 'PUT' })).json();
+    await sleep(8000);
+  }
+  // 3) 会话校验：robot/list 返回 code 200 即登录态建立
+  const N = await mk(pg);
+  try {
+    let ok = false, last = '';
+    for (let i = 0; i < 3; i++) {
+      const probe = await N.ev(`
+        try {
+          const r = await fetch('https://${domain}/bygw/decision/api/robot/list?pageNum=1&pageSize=10', { credentials: 'include', headers: { 'Accept': 'application/json' } });
+          const j = await r.json();
+          return JSON.stringify({ code: j.code });
+        } catch (e) { return JSON.stringify({ err: String(e).slice(0, 90) }); }
+      `);
+      const pj = JSON.parse(probe || '{}');
+      if (pj.code === 200) { ok = true; break; }
+      last = probe; await sleep(3000);
+    }
+    if (!ok) throw new Error(`公安SaaS测试账号控制台会话建立失败：${last.slice(0, 160)}`);
+    // 落到 botlab 列表页，便于 captureToken 抓 x-bind-token
+    await N.send('Page.navigate', { url: `https://${domain}/voice-bot/botlab` });
+    await sleep(6000);
+    log(`公安SaaS测试账号控制台会话就绪（${domain}）`);
+  } finally { try { N.ws.close(); } catch { } }
+  return { pg, domain };
 }
 
 async function detectTenant() {
@@ -43,7 +225,7 @@ async function detectTenant() {
   return null;
 }
 
-async function cdpFetch(pg, url, botId, token) {
+async function cdpFetch(pg, url, botId, token, opts = { }) {
   const ws = new WebSocket(pg.webSocketDebuggerUrl);
   let id = 0;
   const p = new Map();
@@ -57,14 +239,22 @@ async function cdpFetch(pg, url, botId, token) {
   try {
     const headers = { 'Accept': 'application/json', 'x-bind-robot': `7_${botId}` };
     if (token) headers['x-bind-token'] = token;
-    const expr = `(async()=>{const r=await fetch(${JSON.stringify(url)},{credentials:'include',headers:${JSON.stringify(headers)}});const t=await r.text();return JSON.stringify({s:r.status,t:t.slice(0,2000000)});})()`;
+    if (opts && String(opts.method).toUpperCase() === 'POST') { headers['Content-Type'] = 'application/json'; }
+    const init = { credentials: 'include', method: (opts && opts.method) || 'GET', headers };
+    const expr = `(async()=>{const r=await fetch(${JSON.stringify(url)},${JSON.stringify(init)});const t=await r.text();return JSON.stringify({s:r.status,t:t.slice(0,2000000)});})()`;
     const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
     const v = r.result?.result?.value;
     if (!v) throw new Error('empty response');
     result = JSON.parse(v);
   } finally { try { ws.close(); } catch { } }
   if (result.s !== 200) throw new Error(`HTTP ${result.s} ${url}`);
-  return JSON.parse(result.t);
+  // 接口返回本应是 JSON 文本；若页面返回的已是对象（某网关直返对象），直接使用
+  if (typeof result.t === 'object' && result.t !== null) return result.t;
+  try {
+    return JSON.parse(result.t);
+  } catch {
+    throw new Error(`接口返回非 JSON（${url}）：${String(result.t).slice(0, 160)}`);
+  }
 }
 
 // 从编辑器页面的真实网络请求里抓 x-bind-token（页面加载时前端 JS 请求 /bygw/ 接口自带该头）
@@ -93,28 +283,85 @@ async function captureToken(pg) {
   return token;
 }
 
-export async function stageExport(taskId, task) {
+export async function stageExport(taskId, task, log = () => { }) {
   updateTask(taskId, { stage: 'export', stage_detail: '连接本机 Chrome（CDP 9222）…', progress: 5 });
   let ok = false;
   try { const v = await (await fetch(`${CDP}/json/version`)).json(); ok = !!v.Browser; } catch { }
   if (!ok) throw new Error('本机 Chrome 调试端口(9222)不可用：请先启动带调试端口的 Chrome 并登录百应后台');
 
-  updateTask(taskId, { stage_detail: '打开话术编辑器 iframe…', progress: 10 });
-  const pg = await cdpOpen(task.bot_id, task.params?.botTenant);
+  // ---- 公安SaaS测试账号：唯一有话术包导出权限的租户（companyId 67966）----
+  // 登录链路：工作台(sh.planet.byai.com)已登录 → 免登码 → 控制台会话
+  // 流程：bot 已在名下 → 直接导出；不在 → 跨租户复制（异步 30-90s）→ 用新 botId 导出
+  const GONG_COMPANY = '67966';
+  updateTask(taskId, { stage_detail: '工作台获取公安SaaS测试账号免登凭证…', progress: 8 });
+  const sess = await gongConsoleSession(GONG_COMPANY, log);
+  const pg = sess.pg;
 
   updateTask(taskId, { stage_detail: '抓取鉴权 token（监听页面请求）…', progress: 15 });
   const token = await captureToken(pg) || task.params?.bindToken || null;
-
-  updateTask(taskId, { stage_detail: '拉取机器人信息…', progress: 22 });
-  const tenant = task.params?.botTenant || await detectTenant();
-  if (!tenant) throw new Error('无法确定话术租户号（botTenant）：请在任务参数填写，或先在 Chrome 登录 cos.byai.com');
-  const base = `https://${tenant}.cos.byai.com/bygw`;
+  const GONG_DOMAIN = sess.domain;
+  const base = `https://${GONG_DOMAIN}/bygw`;
   const get = async u => {
     const d = await cdpFetch(pg, `${base}${u}`, task.bot_id, token);
     return d.data;
   };
+  const getRaw = async (u, opts) => {
+    const d = await cdpFetch(pg, `${base}${u}`, task.bot_id, token, opts);
+    return d;
+  };
 
-  const robot = await get(`/decision/api/robot/info?robotDefId=${task.bot_id}`);
+  let exportBotId = Number(task.bot_id);
+  let copyNote = '';
+  // ---- 复制层：每次任务都重新复制一个全新副本（不查找/不复用旧副本）----
+  // 来源读数走工作台域（跨租户可读 robot/info）；复制/导出走公安SaaS控制台域
+  updateTask(taskId, { stage_detail: '读取源 bot 信息（经工作台）…', progress: 16 });
+  const srcInfo = await readSrcBotViaWorkbench(task.bot_id);
+  const srcName = (srcInfo && srcInfo.name) || `bot_${task.bot_id}`;
+  const srcType = (srcInfo && srcInfo.robotType != null) ? srcInfo.robotType : 0;
+  updateTask(taskId, { stage_detail: `跨租户复制 bot ${task.bot_id} → 公安SaaS测试账号…`, progress: 18 });
+  log(`发起跨租户复制：源 ${task.bot_id}「${srcName}」robotType=${srcType} → 租户 67966（每次任务独立新副本，配置原样）`);
+  const copied = await copyBotViaWorkbench(task.bot_id, srcName, srcType, GONG_COMPANY, log);
+  if (copied.newBotId) {
+    exportBotId = copied.newBotId;
+    log(`复制成功（接口同步返回）：新 botId=${exportBotId}`);
+  } else {
+    // boss copy 504：复制已在平台后台执行，轮询目标租户列表等副本出现
+    log(`复制请求已受理（接口超时属预期），轮询目标租户等待副本出现（名称「${copied.pendingName}」）…`);
+    let found = false;
+    for (let i = 0; i < 40; i++) {
+      await sleep(5000);
+      try {
+        const records = [];
+        for (let pn = 1; pn <= 8; pn++) {
+          const lr = await getRaw(`/decision/api/robot/list?pageNum=${pn}&pageSize=100`);
+          if (lr.code !== 200) break;
+          const recs = (lr.data && (lr.data.records || lr.data.list)) || [];
+          records.push(...recs);
+          if (recs.length < 100) break;
+        }
+        const hit = records.find(r => (r.name || '') === copied.pendingName);
+        if (hit) { exportBotId = Number(hit.robotDefId); found = true; break; }
+      } catch { }
+      if (i % 3 === 2) updateTask(taskId, { stage_detail: `等待副本出现…（已等 ${(i + 1) * 5}s）`, progress: 18 });
+    }
+    if (!found) throw new Error(`复制超时：副本「${copied.pendingName}」在 200 秒内未出现在公安SaaS测试账号列表。请稍后重新提交（会重新复制新副本）`);
+    log(`副本已出现：新 botId=${exportBotId}`);
+  }
+  let ready = false;
+  for (let i = 0; i < 40; i++) {
+    await sleep(3000);
+    try {
+      const lr = await getRaw(`/decision/api/robot/info?robotDefId=${exportBotId}`);
+      if (lr.code === 200 && lr.data && lr.data.sceneDefId) { ready = true; break; }
+    } catch { }
+    if (i % 5 === 4) updateTask(taskId, { stage_detail: `等待复制完成…（已等 ${(i + 1) * 3}s）`, progress: 18 });
+  }
+  if (!ready) throw new Error(`复制超时：新 bot ${exportBotId} 在 120 秒内未就绪（robot/info 未返回 sceneDefId）。请稍后重新提交任务重试`);
+  copyNote = `已跨租户复制 ${task.bot_id} → ${exportBotId}（公安SaaS测试账号，每次任务独立副本）`;
+  log(copyNote);
+
+  updateTask(taskId, { stage_detail: '拉取机器人信息…', progress: 22 });
+  const robot = await get(`/decision/api/robot/info?robotDefId=${exportBotId}`);
   const sceneDefId = robot.sceneDefId;
   updateTask(taskId, { bot_name: robot.name, stage_detail: `机器人「${robot.name}」sceneDefId=${sceneDefId}`, progress: 30 });
 
@@ -134,11 +381,11 @@ export async function stageExport(taskId, task) {
   const multi = await collectTrees(1);
 
   updateTask(taskId, { stage_detail: '拉取知识库（须带 categoryIds）…', progress: 52 });
-  const kbList = await get(`/decision/api/knowledgeBase/list?categoryIds=1%2C2%2C3&environment=dev&promptType=0&robotDefId=${task.bot_id}`);
+  const kbList = await get(`/decision/api/knowledgeBase/list?categoryIds=1%2C2%2C3&environment=dev&promptType=0&robotDefId=${exportBotId}`);
   const kb = [];
   for (const k of kbList || []) {
     try {
-      kb.push(await get(`/decision/api/knowledgeBase/info?environment=dev&knowledgeBaseId=${k.knowledgeBaseId}&robotDefId=${task.bot_id}`));
+      kb.push(await get(`/decision/api/knowledgeBase/info?environment=dev&knowledgeBaseId=${k.knowledgeBaseId}&robotDefId=${exportBotId}`));
     } catch { kb.push(k); }
     await sleep(30);
   }
@@ -146,12 +393,13 @@ export async function stageExport(taskId, task) {
   updateTask(taskId, { stage_detail: '拉取其余配置…', progress: 62 });
   const bundle = {
     botId: Number(task.bot_id), exportedAt: new Date().toISOString(),
+    copySource: { copied: !!copyNote, from: Number(task.bot_id), to: exportBotId, tenant: GONG_DOMAIN },
     robot, sceneDefId, flow, multi, knowledgeBase: kb,
-    agentBase: await get(`/decision/api/agent/info?anchors=base%2Cllm&environment=dev&robotDefId=${task.bot_id}`),
-    agentTts: await get(`/decision/api/agent/info?anchors=tts&environment=dev&robotDefId=${task.bot_id}`),
-    variables: await get(`/decision/api/scene/variable/list?environment=dev&robotDefId=${task.bot_id}`),
-    sceneDeploy: await get(`/decision/api/sceneDeploy/info?robotDefId=${task.bot_id}`),
-    sceneInfo: await get(`/decision/api/crm/botlab/scene/getByRobotId?robotDefId=${task.bot_id}`),
+    agentBase: await get(`/decision/api/agent/info?anchors=base%2Cllm&environment=dev&robotDefId=${exportBotId}`),
+    agentTts: await get(`/decision/api/agent/info?anchors=tts&environment=dev&robotDefId=${exportBotId}`),
+    variables: await get(`/decision/api/scene/variable/list?environment=dev&robotDefId=${exportBotId}`),
+    sceneDeploy: await get(`/decision/api/sceneDeploy/info?robotDefId=${exportBotId}`),
+    sceneInfo: await get(`/decision/api/crm/botlab/scene/getByRobotId?robotDefId=${exportBotId}`),
     branchDefaultKeywords: await get('/decision/api/devDecision/getBranchDefaultKeywords'),
   };
 
@@ -164,7 +412,7 @@ export async function stageExport(taskId, task) {
     stage_detail: `话术包导出完成：${nodeN} 节点 / 知识库 ${kbN} 条 / ${(JSON.stringify(bundle).length / 1024).toFixed(0)}KB`,
     progress: 66,
   });
-  return { bundle, robot, tenant };
+  return { bundle, robot, tenant: GONG_DOMAIN, exportBotId, copyNote };
 }
 
 // ---------------- 通话取数（data-sanhuo 口径，DLC 只读） ----------------
@@ -350,6 +598,9 @@ export async function runTask(taskId, task, io) {
     } else {
       const r = await stageExport(taskId, task);
       bundle = r.bundle;
+      // 复制层：bot 若经跨租户复制导出，sceneInfo.companyId 是副本归属（67966），不可用于取数回填
+      if (r.copyNote) log(r.copyNote);
+      if (!r.copyNote && !task.company_id && bundle.sceneInfo?.companyId) task.company_id = String(bundle.sceneInfo.companyId);
     }
 
     // ---- 2) 通话记录（来源三选一：上传 > 演示 > 取数）----

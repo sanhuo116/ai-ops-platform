@@ -3,6 +3,7 @@ import React, { useEffect, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search, Trash2 } from 'lucide-react'
 import { StatusPill } from './KwSingle.jsx'
+import { fmtTime } from '../time.js'
 
 export default function KwSingleTasks() {
   const [rows, setRows] = useState([])
@@ -73,7 +74,7 @@ export default function KwSingleTasks() {
                   </td>
                   <td className="px-4 py-3 text-xs text-muted-foreground">{r.source || '—'}</td>
                   <td className="px-4 py-3 text-xs text-muted-foreground">{r.elapsedMs ? `${(r.elapsedMs / 1000).toFixed(0)}s` : '—'}</td>
-                  <td className="px-4 py-3 text-xs text-muted-foreground mono">{t.created_at}</td>
+                  <td className="px-4 py-3 text-xs text-muted-foreground mono">{fmtTime(t.created_at)}</td>
                   <td className="px-2">
                     <button onClick={e => del(e, t.id)} className="text-muted-foreground hover:text-destructive" title="删除"><Trash2 size={15} /></button>
                   </td>

@@ -2,6 +2,7 @@ import { apiFetch, appPath } from '../platform.js'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { RefreshCw, Search, Plus, FileText, Download, RotateCcw, Loader2, XCircle, Clock3, CheckCircle2 } from 'lucide-react'
+import { fmtTime } from '../time.js'
 
 const STATUS_META = {
   processing: { label: '制作中', cls: 'bg-secondary text-muted-foreground', icon: Loader2 },
@@ -152,7 +153,7 @@ export default function XjReports() {
                       <div className="text-xs text-muted-foreground">{r.skill}</div>
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">{r.period || `${r.period_start} ~ ${r.period_end}`}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{String(r.created_at || '').slice(0, 16).replace('T', ' ')}</td>
+                    <td className="px-4 py-3 text-muted-foreground">{fmtTime(r.created_at, false)}</td>
                     <td className="px-4 py-3">
                       <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${meta.cls}`}>
                         <Icon size={12} className={r.status === 'processing' ? 'animate-spin' : ''} />{meta.label}

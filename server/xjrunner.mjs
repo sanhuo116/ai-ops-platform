@@ -41,8 +41,10 @@ function logTail(runDir) {
 }
 
 /**
- * 单个请求的完整执行流程：
- * 1. 校验文件 → 2. 组装命令 → 3. spawn 生成器 → 4. 校验产物 → 5. 落库
+ * 单个请求的完整执行流程（qushu-xunjian 取数版）：
+ * 1. 若有租户号+月份：qushu-xunjian 按 dt 分片取数（对账严格）→ 产出 Excel
+ *    2. 无上传文件时以取数 Excel 作为 --calls 输入
+ *    3. 组装命令 → spawn 生成器 → 4. 校验产物 → 5. 落库
  */
 export async function runRequest(id, log = () => { }) {
   const rec = getRequest(id);
@@ -58,12 +60,51 @@ export async function runRequest(id, log = () => { }) {
       throw new Error(`模板 ${rec.template_id}（${rec.skill}）尚未接入执行器，暂时无法生成报告`);
     }
 
-    // 收集上传文件（xj_uploads/<id>/ 下）
+    // 收集上传文件（xj_uploads/<id>/ 下；取数模式下可为空）
     const files = JSON.parse(rec.files || '[]');
-    if (!files.length) throw new Error('没有可用的通话记录文件');
+    const tenantId = String(rec.tenant_id || '').trim();
+    const periodYm = String(rec.period_ym || '').trim();
+
+    let callFile = files[0] || null;
+
+    // ① qushu-xunjian 取数（租户号+月份模式）：Excel 直接作为报告输入
+    if (!callFile && tenantId && periodYm) {
+      updateRequest(id, { stage: 'fetching' });
+      const qushuScript = process.env.QUSHU_XUNJIAN_SCRIPT
+        || path.join(process.env.HOME || '', '.agents/skills/qushu-xunjian/scripts/fetch_outbound.py');
+      if (!fs.existsSync(qushuScript)) throw new Error(`取数脚本不存在：${qushuScript}`);
+      const outDir = path.join(XJ_DATA_DIR, 'fetch', id);
+      fs.mkdirSync(outDir, { recursive: true });
+      const logFd0 = fs.openSync(path.join(runDir, 'runner.log'), 'a');
+      fs.writeSync(logFd0, `[fetch] python3 ${qushuScript} --tenants ${tenantId} --period ${periodYm}\n`);
+      const code = await new Promise((resolve) => {
+        const child = spawn('python3', [qushuScript, '--tenants', tenantId, '--period', periodYm, '--out-dir', outDir],
+          { stdio: ['ignore', logFd0, logFd0] });
+        child.on('error', (e) => { fs.writeSync(logFd0, `[fetch-spawn-error] ${e.message}\n`); resolve(-1); });
+        child.on('close', (c) => resolve(c ?? -1));
+      });
+      fs.closeSync(logFd0);
+      if (code !== 0) throw new Error(`通话记录取数失败（qushu-xunjian exit=${code}），详见执行日志`);
+      const produced = fs.readdirSync(outDir).filter(f => f.endsWith('.xlsx'));
+      if (!produced.length) throw new Error('取数完成但未产出 Excel（对账可能失败）');
+      const fetchPath = path.join(outDir, produced[0]);
+      const summary = (() => { try { return fs.readFileSync(path.join(runDir, 'runner.log'), 'utf8'); } catch { return ''; } })();
+      const rowsM = summary.match(/(?:预期|实取)[^\n]*?(\d+)\s*行/g) || [];
+      updateRequest(id, {
+        fetch_path: path.relative(path.join(__dirname, '..'), fetchPath),
+        fetch_log: summary.split('\n').filter(l => /预期|实取|去重|租户/.test(l)).slice(-12).join('\n'),
+      });
+      callFile = { name: produced[0], size: fs.statSync(fetchPath).size, abs: fetchPath };
+      // 对账行数（fetch_outbound.py stdout 摘要写在 runner.log）
+      const logTxt = fs.readFileSync(path.join(runDir, 'runner.log'), 'utf8');
+      const m = logTxt.match(/(\d+)\s*行[^\n]*$/m) || logTxt.match(/共\s*(\d+)/) || null;
+      if (m) updateRequest(id, { fetch_rows: Number(m[1]) });
+      log(`[xj ${id}] 取数完成：${produced[0]}`);
+    }
+
+    if (!callFile) throw new Error('没有可用的通话记录来源（上传文件或租户号取数）');
 
     const cfg = EXECUTORS[exec.skill];
-    const callFile = files[0];
     const outName = `${rec.tenant}巡检报告_${id}.docx`;
     const outPath = path.join(OUT_DIR, outName);
 

@@ -2,6 +2,7 @@ import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { FolderOpen, Loader2, CheckCircle2, XCircle, Download } from 'lucide-react'
+import { fmtTime } from '../time.js'
 
 export default function KwBatchTasks() {
   const [rows, setRows] = useState([])
@@ -61,7 +62,7 @@ export default function KwBatchTasks() {
                       <div className="h-full bg-primary transition-all" style={{ width: `${pct}%` }} />
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-xs text-muted-foreground mono">{b.created_at}</td>
+                  <td className="px-4 py-3 text-xs text-muted-foreground mono">{fmtTime(b.created_at)}</td>
                   <td className="px-2">
                     <a href={appPath(`/api/kw/batches/${b.id}/export`)} download onClick={e => e.stopPropagation()}
                       className="text-muted-foreground hover:text-primary" title="导出结果 xlsx"><Download size={15} /></a>

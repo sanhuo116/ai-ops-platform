@@ -2,13 +2,14 @@ import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, Loader2, Play, Clock, CheckCircle2, XCircle, ListFilter } from 'lucide-react'
+import { fmtTime } from '../time.js'
 
 const STAGE_LABEL = { pending: '排队', export: '话术包导出', fetch: '通话取数', audit: '巡检', optimize: '生成待优化库', done: '完成' }
 const STATUS_META = {
   queued: { label: '排队中', cls: 'bg-secondary text-secondary-foreground', icon: Clock },
   running: { label: '执行中', cls: 'bg-info-weak text-info-strong', icon: Loader2, spin: true },
   done: { label: '已完成', cls: 'bg-success-weak text-success-strong', icon: CheckCircle2 },
-  failed: { label: '重试中', cls: 'bg-info-weak text-info-strong', icon: Loader2, spin: true },
+  failed: { label: '失败', cls: 'bg-destructive-weak text-destructive-strong', icon: XCircle },
 }
 
 // 任务提交页（/）：只展示提交表单
@@ -90,7 +91,7 @@ export default function Tasks() {
                     {t.status === 'failed' && <div className="text-xs text-destructive mt-1">{(t.error || '').slice(0, 60)}</div>}
                   </td>
                   <td className="px-4 py-3 font-medium">{t.status === 'done' ? `${t.optCount ?? '—'} 条` : '—'}</td>
-                  <td className="px-4 py-3 text-xs text-muted-foreground mono">{t.created_at}</td>
+                  <td className="px-4 py-3 text-xs text-muted-foreground mono">{fmtTime(t.created_at)}</td>
                   <td className="px-4 py-3 text-right">
                     {t.status === 'done' && (
                       <button className="text-xs text-accent-foreground hover:underline"
@@ -150,7 +151,7 @@ function NewTask({ onDone }) {
         </label>
         <label className="block">
           <span className="text-sm font-medium">话术租户号（botTenant）</span>
-          <input value={botTenant} onChange={e => setBotTenant(e.target.value)} placeholder="8 位数字，如 23190920（话术包导出用，Chrome 已登录可自动识别）"
+          <input value={botTenant} onChange={e => setBotTenant(e.target.value)} placeholder="话术后台子域号，如 23190920（非数仓数据租户号 90867；Chrome 已登录 cos.byai.com 可自动识别）"
             className="mt-1 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
         </label>
         <label className="block">

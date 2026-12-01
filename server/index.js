@@ -371,10 +371,14 @@ const XJ_UPLOAD_DIR = path.join(__dirname, '..', 'data', 'xj-uploads');
 fs.mkdirSync(XJ_UPLOAD_DIR, { recursive: true });
 ensureXjDirs();
 
-// 启动时把崩溃残留的 processing 请求标记为 failed（可 retry 重跑）
+// 启动时把崩溃残留的 processing 请求自动恢复（取数幂等，直接重跑）
 try {
-  const n = db.prepare("UPDATE xj_requests SET status='failed', error='服务重启中断，请重新生成' WHERE status='processing'").run().changes;
-  if (n) console.log(`[xj] 启动恢复：${n} 个中断请求已标记为 failed`);
+  const stuck = db.prepare("SELECT id FROM xj_requests WHERE status='processing'").all();
+  for (const r of stuck) {
+    db.prepare("UPDATE xj_requests SET status='processing', stage='queued', error='服务重启后自动恢复' WHERE id=?").run(r.id);
+    setTimeout(() => runRequest(r.id, msg => console.log(`[xj ${r.id}]`, msg)), 3000 + Math.floor(Math.random() * 4000));
+  }
+  if (stuck.length) console.log(`[xj] 启动恢复：${stuck.length} 个中断请求已重新排队`);
 } catch (e) { console.error('[xj revive]', e.message); }
 
 // 提交巡检需求：multipart，字段 files（多文件）+ payload（JSON 字符串）
@@ -386,12 +390,18 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
   const payload = (() => { try { return JSON.parse(parsed.fields.payload || '{}'); } catch { return {}; } })();
 
   const tenant = String(payload.tenant || '').trim();
+  const tenantId = String(payload.tenantId || '').trim();
+  const periodYm = String(payload.periodYm || '').trim();
   const templateId = String(payload.templateId || '').trim();
   const def = TEMPLATE_EXEC[templateId];
   if (!tenant) return bad('租户名称必填');
   if (!def) return bad(`未知模板 ${templateId}`);
   if (!payload.periodStart || !payload.periodEnd) return bad('报告周期必填');
-  if (!parsed.files.length) return bad('请至少上传一份通话记录');
+  // qushu-xunjian 取数模式：租户号 + 月份（无需上传通话记录）
+  if (!parsed.files.length) {
+    if (!/^\d+$/.test(tenantId)) return bad('请填写租户号（数字，如 97714）以便自动取数，或上传通话记录文件');
+    if (!/^\d{6}$/.test(periodYm)) return bad('请填写取数月份（格式 yyyyMM，如 202610）');
+  }
 
   const id = `x${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const dir = path.join(XJ_UPLOAD_DIR, id);
@@ -420,6 +430,8 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
     period: '',
     remarks: String(payload.remarks || ''),
     files: JSON.stringify(fileRecords),
+    tenantId: tenantId || null,
+    periodYm: periodYm || null,
   });
 
   setTimeout(() => runRequest(id, msg => console.log(`[xj ${id}]`, msg)), 60);

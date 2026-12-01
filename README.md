@@ -25,35 +25,37 @@
 
 | 路径 | 内容 |
 |---|---|
-| `/xj/submit`（默认首页） | **需求提交**：业务场景（文本 / 语音-SaaS / 语音-私有化）→ 巡检模板联动 → 租户与报告周期 → 拖拽上传通话记录（xlsx/csv/txt/zip，≤200MB）→ 备注 |
+| `/xj/submit`（默认首页） | **需求提交**：业务场景（文本 / 语音-SaaS / 语音-私有化）→ 巡检模板联动 → 租户与报告周期 → **通话数据来源二选一：租户号+月份自动取数（qushu-xunjian，无需上传）/ 拖拽上传通话记录** → 备注 |
 | `/xj/reports` | **报告提取**：状态卡片（全部/制作中/成功/失败）、搜索筛选、制作中任务每 6 秒自动刷新、下载 DOCX、失败一键重试 |
 
 ### 执行链路
 
-提交后服务端直接调用本地已安装的 skill 生成报告（数据严格按次隔离，不做跨任务融合）：
+提交后服务端先按「租户号+月份」调 **qushu-xunjian** 从 DLC 数仓取当月外呼明细（逐日分片+行数对账，产出
+`通话记录id/话术名称/通话状态/通话时长/通话标签/通话记录/起止时间` 标准 Excel），再调 **saas-xunjian-tongyong**
+生成报告（数据严格按次隔离，不做跨任务融合）：
 
 | 模板 | skill | 状态 |
 |---|---|---|
-| 通用模板（语音 SaaS） | `saas-xunjian-tongyong` → generate_report.py | ✅ 已接入 |
+| 通用模板（语音 SaaS） | `qushu-xunjian`（取数）→ `saas-xunjian-tongyong` → generate_report.py | ✅ 已接入 |
 | 杭州社保（文本） | `hangzhoushebao-report` | ⏳ 执行器接入中 |
 | 文本项目通用模板 | `chatbot-xjbg` | ⏳ 执行器接入中 |
 | 余杭社保（语音私有化） | `yuhangshebao-report` | ⏳ 执行器接入中 |
 
-产物落盘 `data/xj-reports/output/<租户>巡检报告_<id>.docx`，执行日志在 `data/xj-reports/runs/<id>/runner.log`。
+产物落盘 `data/xj-reports/output/<租户>巡检报告_<id>.docx`，取数 Excel 在 `data/xj-reports/fetch/<id>/`，执行日志在 `data/xj-reports/runs/<id>/runner.log`。
 
 ### API
 
 | 接口 | 说明 |
 |---|---|
-| `POST /api/xj/requests` | multipart 提交：`payload`（JSON 字符串：tenant/templateId/periodStart/periodEnd/remarks…）+ `files`（多个） |
+| `POST /api/xj/requests` | multipart 提交：`payload`（JSON：tenant/**tenantId**/**periodYm**/templateId/periodStart/periodEnd/remarks…）+ `files`（可选；无上传时 tenantId+periodYm 必填） |
 | `GET /api/xj/requests` | 列表 + 状态计数 |
-| `GET /api/xj/requests/:id` | 单条详情 |
+| `GET /api/xj/requests/:id` | 单条详情（含 fetch_path/fetch_rows 取数对账） |
 | `POST /api/xj/requests/:id/retry` | 失败重试 |
 | `GET /api/xj/requests/:id/download` | 下载 DOCX |
 | `GET /api/xj/requests/:id/log` | 执行日志 |
 | `GET /api/xj/templates` | 模板目录与接入状态 |
 
-服务重启时，中断的 processing 请求自动标记为 failed，可在页面重试。
+服务重启时，中断的 processing 请求自动重新排队（取数幂等）。
 
 ## 启动
 
