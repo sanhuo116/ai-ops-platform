@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { getKey } from './llm.mjs';
 import { chat, parseJSONLoose, parseJSONOuter } from './llm.mjs';
 import { getAoTask, updateAoTask, getAoRegression, updateAoRegression } from './aostore.mjs';
-import { generateAoReport } from './aoreports.mjs';
+import { generateAoReport, addAoReport } from './aoreports.mjs';
 import { designPersonaMatrix, buildSimulatorPrompt, scriptPersonaRounds, buildPersonaXlsx, mapPersonaToCase } from './aopersona.mjs';
 
 const DATA = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data');
@@ -456,6 +456,14 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
       const rep = generateAoReport(taskId, { ...task, status: 'done', stage_detail: '完成（基线 v0 已审核；修复迭代需另行授权）' });
       log(`优化报告已生成：${rep.name}`);
     } catch (e) { log(`优化报告生成失败（不影响任务）：${String(e.message || e).slice(0, 120)}`); }
+    // 人设矩阵 Excel 一并挂到报告区（能力平台规范列序，便于复核/复用）
+    try {
+      const px = path.join(dir, 'personas.xlsx');
+      if (hasFile(px)) {
+        addAoReport(taskId, { storedName: 'personas.xlsx', origName: `人设矩阵_${task.name || taskId}.xlsx`, size: fs.statSync(px).size, source: 'auto', note: '人设覆盖矩阵（Prompt/错误特征/导入变量/覆盖标签）' });
+        log('人设矩阵 Excel 已挂到报告区：personas.xlsx');
+      }
+    } catch (e) { log(`人设 Excel 挂载失败：${String(e.message || e).slice(0, 80)}`); }
   } catch (e) {
     console.error(`[ao ${taskId}] 失败:`, e);
     upd({ status: 'failed', error: String(e.message || e).slice(0, 400), stage_detail: '失败' });
