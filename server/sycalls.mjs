@@ -28,23 +28,40 @@ HDR = None
 
 def flush_call(cells, hdr):
     d = dict(zip(hdr, cells))
-    detail = d.get('通话详情', '')
-    cid = d.get('通话记录ID') or d.get('线索编号') or ('r' + str(state['n']))
+    detail = d.get('通话详情', '') or d.get('通话记录', '') or ''
+    cid = d.get('通话记录ID') or d.get('通话记录id') or d.get('线索编号') or ('r' + str(state['n']))
+    tpl = d.get('外呼任务模板', '') or d.get('话术名称', '')
     if not detail or not detail.strip():
         return
     turns = []
-    for line in detail.split('\\n'):
-        line = line.strip()
-        if not line: continue
-        m = re.match(r'^(AI|ME|用户|客户)\\s*[:：]\\s*(.*)$', line, re.S)
-        if m:
-            role = 'AI' if m.group(1) == 'AI' else 'ME'
-            text = m.group(2).strip()
-        else:
-            role, text = 'ME', line
-        if text: turns.append({'role': role, 'text': text})
+    s = detail.strip()
+    # 巡检口径（qushu-xunjian）：JSON 数组字符串，每项 "NNNN:AI:…" / "NNNN:ME:…"
+    if s.startswith('['):
+        try:
+            arr = json.loads(s)
+            for item in arr if isinstance(arr, list) else []:
+                m = re.match(r'^\\d+\\s*:\\s*(AI|ME|用户|客户|机器人)\\s*:\\s*(.*)$', str(item), re.S)
+                if m:
+                    role = 'AI' if m.group(1) == 'AI' or m.group(1) == '机器人' else 'ME'
+                    turns.append({'role': role, 'text': m.group(2).strip()})
+                elif str(item).strip():
+                    turns.append({'role': 'ME', 'text': str(item).strip()})
+        except Exception:
+            pass
+    if not turns:
+        # 线索口径：逐行 "AI:…" / "ME:…"
+        for line in s.split('\\n'):
+            line = line.strip()
+            if not line: continue
+            m = re.match(r'^(AI|ME|用户|客户|机器人)\\s*[:：]\\s*(.*)$', line, re.S)
+            if m:
+                role = 'AI' if m.group(1) in ('AI', '机器人') else 'ME'
+                text = m.group(2).strip()
+            else:
+                role, text = 'ME', line
+            if text: turns.append({'role': role, 'text': text})
     if not turns: return
-    state['out'].write(json.dumps({'id': str(cid), 'tpl': d.get('外呼任务模板', ''), 'turns': turns}, ensure_ascii=False) + '\\n')
+    state['out'].write(json.dumps({'id': str(cid), 'tpl': tpl, 'turns': turns}, ensure_ascii=False) + '\\n')
     state['n'] += 1
     if state['n'] % 50000 == 0: print(f'  parsed {state["n"]} calls', file=sys.stderr, flush=True)
 
