@@ -24,6 +24,8 @@ import ZjIssues from './pages/ZjIssues.jsx'
 import ZjTasks, { ZjTaskDetail } from './pages/ZjTasks.jsx'
 import XsNew from './pages/XsNew.jsx'
 import XsTasks, { XsTaskDetail } from './pages/XsTasks.jsx'
+import DemoNew from './pages/DemoNew.jsx'
+import DemoTasks, { DemoTaskDetail } from './pages/DemoTasks.jsx'
 import './index.css'
 
 // 导航：四个一级模块（AI生产 / AI测试 / AI巡检 / AI质检），模块内挂子模块与页面
@@ -50,6 +52,14 @@ const navGroups = [
         items: [
           { to: '/xs/new', label: '任务提交', icon: Sparkles, end: true },
           { to: '/xs/tasks', label: '任务清单', icon: ListChecks },
+        ],
+      },
+      {
+        label: 'Agent-demo生成',
+        icon: Bot,
+        items: [
+          { to: '/demo/new', label: '任务提交', icon: FilePlus2, end: true },
+          { to: '/demo/tasks', label: '任务库', icon: Library },
         ],
       },
     ],

@@ -10,10 +10,13 @@ import {
 } from './store.mjs';
 import { runTask, listLibForAudit } from './pipeline.mjs';
 import { parseCallFile } from './callfile.mjs';
+import { createDemoTask, updateDemoTask, getDemoTask, listDemoTasks, DEMO_UPLOAD_DIR } from './demostore.mjs';
+import { runDemoTask } from './demorunner.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, '..', 'dist');
 const PORT = Number(process.env.PORT || 8787);
+const TEMPLATE_BOT = 6411520;   // Agent-demo 默认模板 bot（10 段结构参考）
 
 // 启动时导入种子库
 const seeded = loadSeedLib();
@@ -217,6 +220,60 @@ route('GET', /^\/api\/tasks\/([\w-]+)\/optimizations$/, (m, _b, q) => {
 // 每条优化的平台同步结果
 route('GET', /^\/api\/tasks\/([\w-]+)\/sync-results$/, m => {
   return ok({ rows: getSyncResults(m[1]) });
+});
+
+// ================= Agent-demo 生成（调用 creat-prompt 技能链路） =================
+route('POST', /^\/api\/demo\/upload$/, async (m, body, q, req, headers) => {
+  const ct = headers['content-type'] || '';
+  const bm = ct.match(/boundary=([^;]+)/);
+  if (!bm) return bad('需要 multipart/form-data');
+  const { files } = await parseMultipartAll(req, bm[1]);
+  if (!files?.length) return bad('缺少文件字段 files');
+  const saved = [];
+  for (const f of files.slice(0, 10)) {
+    const ext = path.extname(f.name).toLowerCase();
+    if (!['.xlsx', '.xls', '.csv', '.txt', '.md', '.docx', '.xmind', '.json'].includes(ext)) {
+      return bad(`不支持的文件类型 ${f.name}（支持 xlsx/csv/txt/md/docx/xmind/json）`);
+    }
+    if (f.content.length > 20 * 1024 * 1024) return bad(`文件过大：${f.name}（上限 20MB）`);
+    const id = `df${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const p = path.join(DEMO_UPLOAD_DIR, `${id}${ext}`);
+    fs.writeFileSync(p, f.content);
+    saved.push({ name: f.name, path: p, size: f.content.length });
+  }
+  return ok({ files: saved });
+});
+
+route('POST', /^\/api\/demo\/tasks$/, (m, body) => {
+  const tenantName = String(body.tenantName || '').trim();
+  if (!tenantName) return bad('租户名称必填');
+  const files = Array.isArray(body.files) ? body.files : [];
+  if (!files.length && !String(body.needNote || '').trim()) return bad('请上传资料文件或填写需求备注');
+  const id = `dmx${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  createDemoTask(id, {
+    tenantName,
+    needNote: String(body.needNote || ''),
+    files,
+    templateBotId: body.templateBotId || String(TEMPLATE_BOT),
+  });
+  setTimeout(() => runDemoTask(id, x => console.log(`[demo ${id}]`, x)).catch(() => { }), 60);
+  return ok({ id }, 201);
+});
+
+route('GET', /^\/api\/demo\/tasks$/, (m, _b, q) => ok({ rows: listDemoTasks({ limit: Math.min(200, Number(q.get('limit') || 100)) }) }));
+
+route('GET', /^\/api\/demo\/tasks\/([\w-]+)$/, m => {
+  const t = getDemoTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  return ok(t);
+});
+
+route('POST', /^\/api\/demo\/tasks\/([\w-]+)\/rerun$/, m => {
+  const t = getDemoTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  updateDemoTask(m[1], { status: 'queued', error: '' });
+  setTimeout(() => runDemoTask(m[1], x => console.log(`[demo ${m[1]}]`, x)).catch(() => { }), 60);
+  return ok({ id: m[1], rerun: true });
 });
 
 route('GET', /^\/api\/tasks\/([\w-]+)\/report$/, m => {
@@ -1165,7 +1222,7 @@ route('POST', /^\/api\/ao\/tasks$/, async (m, body) => {
   const tenantId = String(body.tenantId || '').trim();
   if (mode === 'called' && !tenantId) return bad('已外呼模式需要租户 ID（用于数仓取数）');
   const files = Array.isArray(body.files) ? body.files.slice(0, 10).map(f => ({ stored: String(f.stored || '').slice(0, 80), name: String(f.name || '').slice(0, 100) })) : [];
-  if (mode === 'draft' && !files.length) return bad('未外呼模式需要至少上传一份知识库或需求文档');
+  // 未外呼模式：文档可选（无文档时由需求描述/bot 线上配置驱动台账与测试集）
   const requirementBrief = String(body.requirementBrief || '').slice(0, 8000);
   const qcProblems = Array.isArray(body.qcProblems) ? body.qcProblems.slice(0, 200) : [];
   const id = aoId();

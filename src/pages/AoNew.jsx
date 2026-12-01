@@ -39,7 +39,7 @@ export default function AoNew() {
     setErr('')
     if (!/^\d+$/.test(botId.trim())) return setErr('botId 必须是数字')
     if (mode === 'called' && !tenantId.trim()) return setErr('已外呼模式需要租户 ID')
-    if (mode === 'draft' && !files.length) return setErr('未外呼模式需要至少上传一份知识库或需求文档')
+    // 未外呼模式：文档可选（无文档时由需求描述/bot 线上配置驱动台账与测试集）
     setSubmitting(true)
     setErr('')
     try {
@@ -83,7 +83,7 @@ export default function AoNew() {
             <FilePlus2 className="w-6 h-6 text-violet-600" />
             <div>
               <div className="font-medium text-sm">未外呼/呼入过</div>
-              <div className="text-xs text-slate-500 mt-0.5">提交 botId + 知识库与需求文档（可多份）：按知识拆解政策设计用例</div>
+              <div className="text-xs text-slate-500 mt-0.5">提交 botId（可选附带知识库/需求文档）：按 bot 线上配置与文档拆解政策设计用例</div>
             </div>
           </button>
         </div>
@@ -110,10 +110,10 @@ export default function AoNew() {
             {mode === 'draft' && (
               <div className="space-y-3">
                 <div>
-                  <label className="text-xs text-slate-500 block mb-1">知识库 / 需求文档 <span className="text-red-500">*</span> <span className="text-slate-400">（支持多份：xlsx/csv/txt/md/docx/pdf/json）</span></label>
+                  <label className="text-xs text-slate-500 block mb-1">知识库 / 需求文档 <span className="text-slate-400">（可选，支持多份：xlsx/csv/txt/md/docx/pdf/json）</span></label>
                   <label className="flex flex-col items-center justify-center gap-1.5 border-2 border-dashed rounded-lg py-6 cursor-pointer hover:border-violet-400 hover:bg-violet-50/40 transition">
                     <Upload className="w-6 h-6 text-violet-500" />
-                    <span className="text-sm text-slate-500">{uploading ? '上传解析中…' : '点击选择文件（可多选）'}</span>
+                    <span className="text-sm text-slate-500">{uploading ? '上传解析中…' : '点击选择文件（可多选，不传则按 bot 线上配置拆解）'}</span>
                     <input ref={fileRef} type="file" multiple accept=".xlsx,.xls,.csv,.txt,.md,.docx,.pdf,.json" className="hidden" onChange={onFile} disabled={uploading} />
                   </label>
                 </div>

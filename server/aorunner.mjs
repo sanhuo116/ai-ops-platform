@@ -180,6 +180,24 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
     fs.writeFileSync(path.join(evidenceDir, 'policy-ledger.json'), JSON.stringify(ledger, null, 1));
     log(`政策台账：${ledger.entries?.length || 0} 条`);
 
+    // 无上传文档且台账为空时的兜底：用 bot 名称/知识快照推出最小台账，保证用例有依据（不编造结论）
+    if (!(ledger.entries || []).length) {
+      const snap = fs.existsSync(snapshotFile) ? JSON.parse(fs.readFileSync(snapshotFile, 'utf8')) : {};
+      ledger = {
+        entries: [
+          {
+            subject: task.bot_name || `bot ${task.bot_id}`,
+            conditions: ['按机器人当前线上知识库与流程口径应答', '不编造号码/价格/政策细节，缺失则转人工或说明无法确认'],
+            conclusion: '以线上知识库与提示词为准答复用户；无法确认的信息必须表示需核实或转人工',
+            exceptions: ['用户要求转人工时按流程转接'],
+            source: snap.knowledge?.length ? 'bot 知识快照 + 需求描述' : 'bot 线上配置（未上传文档）',
+          },
+        ],
+      };
+      fs.writeFileSync(path.join(evidenceDir, 'policy-ledger.json'), JSON.stringify(ledger, null, 1));
+      log('政策台账为空：已用 bot 线上配置生成兜底台账（未上传文档）');
+    }
+
     // ④ 测试集设计（覆盖矩阵）——分批生成（网关 60s 硬切对策，同 xsrunner 减半模式）
     upd({ stage: 'casebank', stage_detail: '设计全面测试集（复现/边界/多轮/兜底）…', progress: 45 });
     const caseSysBase = `你是测试用例设计师。依据政策台账与质检问题，设计 VoiceAgent 文本回归用例：
