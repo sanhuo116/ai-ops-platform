@@ -2,7 +2,7 @@ import { apiFetch, appPath } from './platform.js'
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Routes, Route, NavLink, Navigate, useLocation } from 'react-router-dom'
-import { Wrench, FileStack, LayoutDashboard, KeyRound, MessageSquarePlus, Library, Layers, Inbox, FolderOpen, Package, Upload, FileCheck, ClipboardList, FileBarChart2, ChevronDown, ScanSearch, SlidersHorizontal, Sparkles, ListChecks, ShieldCheck, FileText, Bot, FilePlus2, FlaskConical } from 'lucide-react'
+import { LayoutDashboard, KeyRound, MessageSquarePlus, Library, Layers, Inbox, FolderOpen, Package, Upload, FileCheck, ClipboardList, FileBarChart2, ChevronDown, ScanSearch, SlidersHorizontal, Sparkles, ListChecks, ShieldCheck, FileText, Bot, FilePlus2, FlaskConical } from 'lucide-react'
 import AoNew from './pages/AoNew.jsx'
 import AoTasks, { AoTaskDetail, AoRegression } from './pages/AoTasks.jsx'
 import PlanetQr from './pages/PlanetQr.jsx'
@@ -87,8 +87,6 @@ const navGroups = [
         items: [
           { to: '/', label: '任务提交', icon: ClipboardList, end: true },
           { to: '/tasks', label: '任务库', icon: Library },
-          { to: '/libs/branch', label: '垒土-分支正则库', icon: Wrench },
-          { to: '/libs/question', label: '垒土-问题正则库', icon: FileStack },
         ],
       },
       {
