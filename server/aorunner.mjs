@@ -374,12 +374,12 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
       });
       if (tc) casebank.push(tc);
     }
+    }
+    }
     if (!casebank.length) throw new Error('测试集生成失败（网关持续 504 且台账无可用条目）');
     casebank.forEach((c, i) => { c.id = `ao-${taskId}-${i + 1}`; });
     fs.writeFileSync(casebankFile, JSON.stringify(casebank, null, 1));
     log(`测试集：${casebank.length} 案${personaMatrix.length ? `（按人设矩阵：${personaMatrix.map(p => `${p.persona}=${casebank.filter(c => c.persona === p.persona).length}`).join('、')}）` : ''}`);
-    }
-    }
 
     // ⑤ lint + 显式语义审核 + freeze——已有 frozen-bank.json 则复用
     const frozenFile = path.join(dir, 'frozen-bank.json');
