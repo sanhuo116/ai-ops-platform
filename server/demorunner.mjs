@@ -304,8 +304,9 @@ JSON 只含 sw、op、sp 三个键。` },
   log(`⑥ 输出规则 完成（${outrules.length} 字）`);
 
   const prompt = [
-    j1.role, j1.rules, j2.background, j2.goal, flow,
-    j4.sw, j4.op, j4.sp, close, outrules,
+    j1.role, j1.rules,
+    `# 外呼背景\n${j2.background}`, `# 通话目标与判断\n${j2.goal}`, flow,
+    `# 中途切换类型\n${j4.sw}`, `# 开场\n${j4.op}`, `# 特殊情况\n${j4.sp}`, close, outrules,
   ].join('\n\n');
   return { prompt, opening: j1.opening, hangupWord: j1.hangupWord || '感谢您的接听，再见。' };
 }
