@@ -52,7 +52,12 @@ const errors = {
   service: 'AICRM 暂时无法验证身份，请稍后重试。',
 };
 
+// 本地免登录开关：AIOPS_NO_AUTH=1 时跳过飞书登录（本地开发/内网直用场景）。
+// 生产部署（launch agent / nginx）不设置该变量，鉴权链路保持不变。
+const NO_AUTH = process.env.AIOPS_NO_AUTH === '1';
+
 async function verifyGovaide(session) {
+  if (NO_AUTH) return { name: '本地模式' };
   if (!session || !/^[\w-]{43}$/.test(session)) return null;
   // The production endpoint checks the database session and active account. Never use the dev port.
   const response = await fetch('http://127.0.0.1:13000/ga/api/auth/me', {
@@ -113,6 +118,14 @@ export async function authorize(req, res, url, verify = verifyGovaide) {
     return redirect(res, login);
   }
   if (req.method === 'GET' && /^\/aiops\/(?:assets\/[\w.-]+\.(?:js|css)|favicon(?:-\d+\.png|\.svg))$/.test(p)) return true;
+  // 本地免登录：不校验会话，直接放行（页面与 API）
+  if (NO_AUTH) {
+    if (p === BASE + '/api/auth/me' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ name: '本地模式' }));
+    }
+    return true;
+  }
   const session = sessions.get(id);
   let user;
   if (session && session.until > Date.now()) {

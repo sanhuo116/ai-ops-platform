@@ -94,6 +94,11 @@ CREATE TABLE IF NOT EXISTS kw_batches (
 );
 `);
 
+// —— 任务库扩展：复制 bot 与平台同步状态（幂等迁移）——
+for (const col of ['export_bot_id TEXT', 'export_bot_name TEXT', 'sync_status TEXT', 'sync_detail TEXT']) {
+  try { db.exec(`ALTER TABLE tasks ADD COLUMN ${col}`); } catch { /* 已存在 */ }
+}
+
 export function now() {
   return new Date().toISOString().replace('T', ' ').slice(0, 19);
 }
