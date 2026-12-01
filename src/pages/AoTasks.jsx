@@ -145,7 +145,7 @@ export function AoRegression() {
           {['pending', 'running', 'pass', 'fail', 'blocked', 'error'].map(s => <option key={s} value={s}>{REG_BADGE[s]?.[1] || s}</option>)}
         </select>
       </div>
-      {!rows.length ? <div className="card p-10 text-center text-slate-400 text-sm">暂无回归任务——到 私有化话术包直优 → 任务详情 → 质检问题清单，对问题点「是否回归测试」发起</div> : (
+      {!rows.length ? <div className="card p-10 text-center text-slate-400 text-sm">暂无回归任务——到 AI质检 → Agent质检 → 任务详情 → 质检问题清单，对问题点「是否回归测试」发起（仅 Agent质检问题可流入回归）</div> : (
         <div className="card overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50"><tr>{['通话ID', 'bot', '问题类型', '回归用例', '跑测状态', '审核结论', '时间', ''].map(h => <th key={h} className="text-left px-3 py-2 text-xs font-medium text-slate-500">{h}</th>)}</tr></thead>

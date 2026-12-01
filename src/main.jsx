@@ -26,68 +26,94 @@ import XsNew from './pages/XsNew.jsx'
 import XsTasks, { XsTaskDetail } from './pages/XsTasks.jsx'
 import './index.css'
 
-// 导航：分组 + 二级菜单
+// 导航：四个一级模块（AI生产 / AI测试 / AI巡检 / AI质检），模块内挂子模块与页面
+// 边界：AI测试（Agent自动优化）与 AI质检（Agent质检）仅面向大模型 Agent；
+//       AI巡检（巡检报告中心 / 规则版话术优化）仅面向规则版话术，问题不流入 AI测试。
 const navGroups = [
   {
-    label: '巡检报告中心',
-    icon: ScanSearch,
-    items: [
-      { to: '/xj/submit', label: '需求提交', icon: ClipboardList },
-      { to: '/xj/reports', label: '报告提取', icon: FileBarChart2 },
-    ],
-  },
-  {
-    label: 'Saas规则版话术优化',
-    icon: SlidersHorizontal,
-    items: [
-      { to: '/', label: '任务提交', icon: ClipboardList, end: true },
-      { to: '/tasks', label: '任务库', icon: Library },
-      { to: '/libs/branch', label: '垒土-分支正则库', icon: Wrench },
-      { to: '/libs/question', label: '垒土-问题正则库', icon: FileStack },
-    ],
-  },
-  {
-    label: '关键词生成',
-    icon: KeyRound,
-    items: [
-      { to: '/kw/single', label: '单句 · 提交入口', icon: MessageSquarePlus, end: true },
-      { to: '/kw/single/tasks', label: '单句 · 任务库', icon: Library },
-      { to: '/kw/batch', label: '批量 · 提交入口', icon: Inbox, end: true },
-      { to: '/kw/batch/tasks', label: '批量 · 任务库', icon: FolderOpen },
-    ],
-  },
-  {
-    label: '相似问泛化',
+    label: 'AI生产',
     icon: Sparkles,
-    items: [
-      { to: '/xs/new', label: '任务提交', icon: Sparkles, end: true },
-      { to: '/xs/tasks', label: '任务清单', icon: ListChecks },
+    children: [
+      {
+        label: '关键词生成',
+        icon: KeyRound,
+        items: [
+          { to: '/kw/single', label: '单句 · 提交入口', icon: MessageSquarePlus, end: true },
+          { to: '/kw/single/tasks', label: '单句 · 任务库', icon: Library },
+          { to: '/kw/batch', label: '批量 · 提交入口', icon: Inbox, end: true },
+          { to: '/kw/batch/tasks', label: '批量 · 任务库', icon: FolderOpen },
+        ],
+      },
+      {
+        label: '相似问泛化',
+        icon: Sparkles,
+        items: [
+          { to: '/xs/new', label: '任务提交', icon: Sparkles, end: true },
+          { to: '/xs/tasks', label: '任务清单', icon: ListChecks },
+        ],
+      },
     ],
   },
   {
-    label: 'Agent质检',
-    icon: ShieldCheck,
-    items: [
-      { to: '/zj/new', label: '需求提交', icon: FileText, end: true },
-      { to: '/zj/issues', label: '质检问题清单', icon: ScanSearch },
-      { to: '/zj/tasks', label: '任务库', icon: Library },
-    ],
-  },
-  {
-    label: 'Agent自动优化',
+    label: 'AI测试',
     icon: Bot,
-    items: [
-      { to: '/ao/new', label: '任务提交', icon: FilePlus2, end: true },
-      { to: '/ao/tasks', label: '任务库', icon: Library },
-      { to: '/ao/regression', label: '质检回归测试', icon: FlaskConical },
+    children: [
+      {
+        label: 'Agent自动优化',
+        icon: Bot,
+        items: [
+          { to: '/ao/new', label: '任务提交', icon: FilePlus2, end: true },
+          { to: '/ao/tasks', label: '任务库', icon: Library },
+          { to: '/ao/regression', label: '质检回归测试', icon: FlaskConical },
+        ],
+      },
     ],
   },
   {
-    label: '私有化规则版话术优化',
-    icon: Package,
-    items: [
-      { to: '/sy/new', label: '任务提交', icon: Upload, end: true },
-      { to: '/sy/tasks', label: '执行结果', icon: FileCheck },
+    label: 'AI巡检',
+    icon: ScanSearch,
+    children: [
+      {
+        label: '巡检报告中心',
+        icon: ScanSearch,
+        items: [
+          { to: '/xj/submit', label: '需求提交', icon: ClipboardList },
+          { to: '/xj/reports', label: '报告提取', icon: FileBarChart2 },
+        ],
+      },
+      {
+        label: 'Saas规则版话术优化',
+        icon: SlidersHorizontal,
+        items: [
+          { to: '/', label: '任务提交', icon: ClipboardList, end: true },
+          { to: '/tasks', label: '任务库', icon: Library },
+          { to: '/libs/branch', label: '垒土-分支正则库', icon: Wrench },
+          { to: '/libs/question', label: '垒土-问题正则库', icon: FileStack },
+        ],
+      },
+      {
+        label: '私有化规则版话术优化',
+        icon: Package,
+        items: [
+          { to: '/sy/new', label: '任务提交', icon: Upload, end: true },
+          { to: '/sy/tasks', label: '执行结果', icon: FileCheck },
+        ],
+      },
+    ],
+  },
+  {
+    label: 'AI质检',
+    icon: ShieldCheck,
+    children: [
+      {
+        label: 'Agent质检',
+        icon: ShieldCheck,
+        items: [
+          { to: '/zj/new', label: '需求提交', icon: FileText, end: true },
+          { to: '/zj/issues', label: '质检问题清单', icon: ScanSearch },
+          { to: '/zj/tasks', label: '任务库', icon: Library },
+        ],
+      },
     ],
   },
 ]
@@ -119,31 +145,41 @@ function Shell({ children }) {
         <nav className="flex-1 px-3 py-3 space-y-3 overflow-auto">
           {navGroups.map(g => (
             <div key={g.label}>
-              {/* 一级分组标题：小字号常显，点击折叠/展开 */}
+              {/* 一级模块标题：点击折叠/展开 */}
               <button onClick={() => toggle(g.label)}
-                className="group w-full flex items-center gap-1.5 px-3 py-1 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground transition">
-                {g.icon && <g.icon size={12} className="shrink-0" />}
+                className="group w-full flex items-center gap-1.5 px-3 py-1 text-left text-[12px] font-bold tracking-wide text-foreground/80 hover:text-foreground transition">
+                {g.icon && <g.icon size={13} className="shrink-0" />}
                 <span className="flex-1 truncate">{g.label}</span>
-                <ChevronDown size={12}
+                <ChevronDown size={13}
                   className={`shrink-0 opacity-60 transition-transform duration-200 ${openSet[g.label] ? '' : '-rotate-90'}`} />
               </button>
-              {/* 二级菜单：可折叠 */}
+              {/* 二级：子模块（label + items） */}
               {openSet[g.label] && (
-                <div className="mt-0.5 ml-[14px] space-y-px border-l border-sidebar-border pl-1.5">
-                  {g.items.map(n => (
-                    <NavLink key={n.to} to={n.to} end={n.end}
-                      className={({ isActive }) => `relative flex items-center gap-2 rounded-lg px-2.5 py-[6px] text-[12.5px] transition
-                        ${isActive
-                          ? 'bg-sidebar-accent text-sidebar-accent-foreground font-medium'
-                          : 'text-muted-foreground hover:bg-secondary hover:text-foreground'}`}>
-                      {({ isActive }) => (
-                        <>
-                          {isActive && <span className="absolute -left-[7px] top-1/2 -translate-y-1/2 h-3.5 w-[2px] rounded-full bg-primary" />}
-                          <n.icon size={12.5} className="shrink-0" />
-                          <span className="truncate">{n.label}</span>
-                        </>
-                      )}
-                    </NavLink>
+                <div className="mt-1 ml-[14px] space-y-2.5 border-l border-sidebar-border pl-1.5">
+                  {(g.children || []).map(sub => (
+                    <div key={sub.label}>
+                      <div className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-muted-foreground">
+                        {sub.icon && <sub.icon size={11} className="shrink-0" />}
+                        <span className="truncate">{sub.label}</span>
+                      </div>
+                      <div className="mt-0.5 space-y-px">
+                        {sub.items.map(n => (
+                          <NavLink key={n.to} to={n.to} end={n.end}
+                            className={({ isActive }) => `relative flex items-center gap-2 rounded-lg px-2.5 py-[5px] text-[12.5px] transition
+                              ${isActive
+                                ? 'bg-sidebar-accent text-sidebar-accent-foreground font-medium'
+                                : 'text-muted-foreground hover:bg-secondary hover:text-foreground'}`}>
+                            {({ isActive }) => (
+                              <>
+                                {isActive && <span className="absolute -left-[7px] top-1/2 -translate-y-1/2 h-3.5 w-[2px] rounded-full bg-primary" />}
+                                <n.icon size={12.5} className="shrink-0" />
+                                <span className="truncate">{n.label}</span>
+                              </>
+                            )}
+                          </NavLink>
+                        ))}
+                      </div>
+                    </div>
                   ))}
                 </div>
               )}

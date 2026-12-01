@@ -1168,20 +1168,26 @@ route('GET', /^\/api\/ao\/tasks\/([\w-]+)$/, m => {
   return ok(t);
 });
 
-// 从质检问题发起回归测试（sy 巡检问题 → ao_regressions）
+// 从 AI质检（Agent质检）问题发起回归测试（zj 质检问题 → ao_regressions）
+// 数据边界：只有 Agent质检 发现的问题可流入 Agent自动优化的质检回归测试；
+// AI巡检（sy 私有化规则版话术）的问题是规则版口径，不进入本流程。
 route('POST', /^\/api\/ao\/regressions$/, async (m, body) => {
   const botId = String(body.botId || '').trim();
   if (!/^\d+$/.test(botId)) return bad('botId 必须是数字');
-  // 大模型 Agent 边界门禁：sy 巡检覆盖规则版与大模型 bot，规则版问题不进入回归
+  // 大模型 Agent 边界门禁
   const guard = await checkLlmBot(botId);
   if (!guard.ok) return bad(guard.message);
+  const sourceTaskId = String(body.sourceTaskId || '').slice(0, 40);
+  if (!sourceTaskId.startsWith('zj:')) {
+    return bad('质检回归测试的用例只能来自 AI质检（Agent质检）发现的问题；AI巡检（规则版话术）的问题不进入本流程');
+  }
   const items = Array.isArray(body.problems) ? body.problems.slice(0, 50) : [];
   if (!items.length) return bad('未选择质检问题');
   const created = [];
   for (const p of items) {
     const rid = `rg${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}${Math.random().toString(36).slice(2, 4)}`;
     createAoRegression(rid, {
-      source: 'sy', sourceTaskId: String(body.sourceTaskId || '').slice(0, 40),
+      source: 'zj', sourceTaskId,
       callId: String(p.id || p.callId || '').slice(0, 40), botId,
       problemKind: String(p.kind || '').slice(0, 40),
       problemBrief: String(p.detail || p.brief || `${p.kind || ''} 节点:${p.node || ''} 期望:${p.expected || ''} 实际:${p.actual || ''}`).slice(0, 800),
