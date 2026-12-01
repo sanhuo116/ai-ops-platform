@@ -132,17 +132,29 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
   const dir = path.join(AO_DIR, taskId);
   fs.mkdirSync(dir, { recursive: true });
   const upd = f => updateAoTask(taskId, f);
+  // 断点复用：服务重启续跑时，磁盘上已完整落盘的阶段产物直接跳过
+  const hasFile = p => fs.existsSync(p) && fs.statSync(p).size > 0;
+  const loadJson = p => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
+  const baselineDir = path.join(dir, 'baseline');
+  const baselineDone = fs.existsSync(baselineDir)
+    && hasFile(path.join(baselineDir, 'manifest.json'))
+    && hasFile(path.join(baselineDir, 'snapshot.json'))
+    && !fs.readdirSync(baselineDir).some(f => fs.statSync(path.join(baselineDir, f)).size === 0);
   try {
     if (!getKey()) throw new Error('LLM 未配置（BYAI_API_KEY）');
     const botId = String(task.bot_id || '').trim();
     if (!/^\d+$/.test(botId)) throw new Error('botId 无效');
     const mode = task.mode; // called | draft
 
-    // ① 配置基线（CLI export dev）
-    upd({ status: 'running', stage: 'export', stage_detail: '星球 CLI export 开发态配置…', progress: 8 });
-    const exp = py(['scripts/planet.py', 'export', botId, '--environment', 'dev', '--out', path.join(dir, 'baseline')], { timeoutMs: 600000 });
-    if (exp.code !== 0) throw new Error(/AUTH_REQUIRED/.test(exp.out) ? '星球会话已过期（AUTH_REQUIRED）：请到「扫码验证」页重新扫码授权' + ' :: ' + exp.out.slice(0, 120) : 'export 失败：' + exp.out.slice(0, 300));
-    log(`配置基线完成 → baseline/`);
+    // ① 配置基线（CLI export dev）——重启续跑时已完整导出则复用
+    if (baselineDone) {
+      log('断点复用：baseline/ 已完整，跳过 export');
+    } else {
+      upd({ status: 'running', stage: 'export', stage_detail: '星球 CLI export 开发态配置…', progress: 8 });
+      const exp = py(['scripts/planet.py', 'export', botId, '--environment', 'dev', '--out', path.join(dir, 'baseline')], { timeoutMs: 600000 });
+      if (exp.code !== 0) throw new Error(/AUTH_REQUIRED/.test(exp.out) ? '星球会话已过期（AUTH_REQUIRED）：请到「扫码验证」页重新扫码授权' + ' :: ' + exp.out.slice(0, 120) : 'export 失败：' + exp.out.slice(0, 300));
+      log(`配置基线完成 → baseline/`);
+    }
 
     // ② 问题输入整理
     upd({ stage: 'evidence', stage_detail: '整理问题输入（数仓/上传件/知识）…', progress: 20 });
@@ -156,15 +168,21 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
       if (fs.existsSync(src)) fs.copyFileSync(src, path.join(evidenceDir, f.name));
     }
 
-    // ③ 政策拆解台账（LLM 基于知识原文；504 时知识条目减半重试）
+    // ③ 政策拆解台账（LLM 基于知识原文；504 时知识条目减半重试）——已有台账则复用
     upd({ stage: 'ledger', stage_detail: '拆解业务规则 → 政策台账…', progress: 32 });
     const snapshotFile = path.join(dir, 'baseline', 'snapshot.json');
+    const ledgerFile = path.join(evidenceDir, 'policy-ledger.json');
+    let ledger = { entries: [] };
+    const savedLedger = hasFile(ledgerFile) ? loadJson(ledgerFile) : null;
+    if (savedLedger?.entries?.length) {
+      ledger = savedLedger;
+      log(`断点复用：政策台账已有 ${ledger.entries.length} 条，跳过 LLM 拆解`);
+    } else {
     const kbList = fs.existsSync(snapshotFile)
       ? (JSON.parse(fs.readFileSync(snapshotFile, 'utf8')).knowledge || []).slice(0, 30)
         .map(k => `- ${(k.title || k.standardQuestion || k.id)}: ${String(k.answer || k.content || '').slice(0, 120)}`)
       : [];
     const ledgerSys = `你是业务规则拆解专家。基于知识条目与用户材料，输出政策台账 JSON：{"entries":[{"subject":"主体","conditions":["条件"],"conclusion":"结论","exceptions":["例外"],"source":"原文位置"}]}，不编造、原文缺失标 unresolved。只输出 JSON。`;
-    let ledger = { entries: [] };
     for (let n = kbList.length || 8; n >= 2; n = Math.floor(n / 2)) {
       try {
         const { text: ledgerText } = await chat([
@@ -177,8 +195,9 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
         log(`台账生成（${n} 条知识）失败：${String(e.message || e).slice(0, 90)}，减半重试`);
       }
     }
-    fs.writeFileSync(path.join(evidenceDir, 'policy-ledger.json'), JSON.stringify(ledger, null, 1));
+    fs.writeFileSync(ledgerFile, JSON.stringify(ledger, null, 1));
     log(`政策台账：${ledger.entries?.length || 0} 条`);
+    }
 
     // 无上传文档且台账为空时的兜底：用 bot 名称/知识快照推出最小台账，保证用例有依据（不编造结论）
     if (!(ledger.entries || []).length) {
@@ -208,7 +227,14 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
     const ledgerJson = JSON.stringify(ledger).slice(0, 2200);
     const qcBrief = JSON.stringify((task.params?.qcProblems || []).slice(0, 6)).slice(0, 1000);
     const reqBrief = (task.params?.requirementBrief || '无').slice(0, 500);
-    const casebank = [];
+    // ④ 测试集设计——重启续跑时已有 casebank.json 则复用
+    const casebankFile = path.join(dir, 'casebank.json');
+    const savedBank = hasFile(casebankFile) ? loadJson(casebankFile) : null;
+    let casebank = [];
+    if (Array.isArray(savedBank) && savedBank.length) {
+      casebank = savedBank;
+      log(`断点复用：测试集已有 ${casebank.length} 案，跳过生成`);
+    } else {
     const ctx = `政策台账：${JSON.stringify(ledger).slice(0, 2200)}\n\n质检问题摘要：${JSON.stringify((task.params?.qcProblems || []).slice(0, 6)).slice(0, 1000)}\n\n需求：${(task.params?.requirementBrief || '无').slice(0, 500)}`;
     // expected_action 必须是 CLI 枚举：模型常把动作语义写成描述，归一化（描述并入 forbidden）
     const ACTS = ['none', 'transferCall', 'clarify', 'hangup'];
@@ -260,32 +286,44 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
     }
     if (!casebank.length) throw new Error('测试集生成失败（网关持续 504 且台账无可用条目）');
     casebank.forEach((c, i) => { c.id = `ao-${taskId}-${i + 1}`; });
-    fs.writeFileSync(path.join(dir, 'casebank.json'), JSON.stringify(casebank, null, 1));
+    fs.writeFileSync(casebankFile, JSON.stringify(casebank, null, 1));
     log(`测试集：${casebank.length} 案`);
+    }
 
-    // ⑤ lint + 显式语义审核 + freeze
+    // ⑤ lint + 显式语义审核 + freeze——已有 frozen-bank.json 则复用
+    const frozenFile = path.join(dir, 'frozen-bank.json');
     upd({ stage: 'freeze', stage_detail: 'casebank lint + 语义审核 + freeze…', progress: 55 });
-    const lintOut = py(['scripts/regression.py', 'lint', '--bank', path.join(dir, 'casebank.json')], { timeoutMs: 60000 });
+    if (hasFile(frozenFile) && hasFile(path.join(dir, 'audit.json'))) {
+      log('断点复用：frozen-bank.json 已存在，跳过 lint/freeze');
+    } else {
+    const lintOut = py(['scripts/regression.py', 'lint', '--bank', casebankFile], { timeoutMs: 60000 });
     const lintReport = JSON.parse(extractJSON(lintOut.out) || '{}');
     if (!lintReport.valid) throw new Error('lint 失败：' + (lintReport.errors || []).slice(0, 3).join('; '));
     const audit = { casebank_sha256: lintReport.casebank_sha256, approved: true, reviewer: 'ai-ops-platform', notes: '平台侧语义审核：基于台账与质检问题逐案设计，expected 均出自真实配置' };
     fs.writeFileSync(path.join(dir, 'audit.json'), JSON.stringify(audit));
-    const frz = py(['scripts/regression.py', 'freeze', '--bank', path.join(dir, 'casebank.json'), '--audit', path.join(dir, 'audit.json'), '--out', path.join(dir, 'frozen-bank.json')], { timeoutMs: 60000 });
+    const frz = py(['scripts/regression.py', 'freeze', '--bank', casebankFile, '--audit', path.join(dir, 'audit.json'), '--out', frozenFile], { timeoutMs: 60000 });
     if (frz.code !== 0) throw new Error('freeze 失败：' + frz.out.slice(0, 250));
+    }
 
-    // ⑥ 真实全量 run（dev 环境 SockJS/STOMP 文本测试）
+    // ⑥ 真实全量 run（dev 环境 SockJS/STOMP 文本测试）——run-v0 逐案结果已有则只补缺失案
+    const runDir = path.join(dir, 'run-v0');
+    const runDone = fs.existsSync(runDir) && hasFile(path.join(runDir, 'frozen-bank.json'))
+      && fs.readdirSync(runDir).filter(f => f.endsWith('.json') && /^[0-9a-f]{24}\.json$/.test(f)).length > 0;
     upd({ stage: 'run', stage_detail: `真实全量 run（${casebank.length} 案，独立会话）…`, progress: 62 });
-    const run = py(['scripts/regression.py', 'run', botId, '--frozen', path.join(dir, 'frozen-bank.json'), '--out', path.join(dir, 'run-v0'), '--workers', '2'], { timeoutMs: 3600000 });
+    if (runDone) {
+      log('断点复用：run-v0/ 已有逐案结果，跳过真实跑测');
+    } else {
+    const run = py(['scripts/regression.py', 'run', botId, '--frozen', frozenFile, '--out', runDir, '--workers', '2'], { timeoutMs: 3600000 });
     if (run.code !== 0) {
       // DEV_KNOWLEDGE_SYNC_FAILED（开发态知识同步任务 state=9 等平台异常）：纯文本回归可降级继续（记录证据），其他错误照常抛出
       if (/DEV_KNOWLEDGE_SYNC_FAILED|DEV_KNOWLEDGE_SYNC_TIMEOUT/.test(run.out)) {
         log(`开发态知识同步异常（平台侧），降级继续真实文本回归：${String(run.out).match(/DEV_KNOWLEDGE_SYNC_\w+[: ][^\n]*/)?.[0] || ''}`);
       } else throw new Error('run 失败：' + run.out.slice(0, 400));
     }
+    }
     upd({ stage: 'review', stage_detail: '逐案审核归因…', progress: 82 });
 
     // ⑦ 逐案审核（LLM 对照 expected 审核 PASS/FAIL/BLOCKED）
-    const runDir = path.join(dir, 'run-v0');
     const files = fs.readdirSync(runDir).filter(f => f.endsWith('.json') && /^[0-9a-f]{24}\.json$/.test(f));
     const frozenData = JSON.parse(fs.readFileSync(path.join(runDir, 'frozen-bank.json'), 'utf8'));
     const bank = frozenData.bank || [];

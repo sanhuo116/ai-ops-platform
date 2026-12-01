@@ -2,7 +2,7 @@
 // 展示：用户需求执行后创建的 botId + 任务执行状态 + 提示词产出
 import { apiFetch } from '../platform.js'
 import React, { useEffect, useState, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { Loader2, Clock, CheckCircle2, XCircle, RefreshCw, Bot, ChevronRight, FileText, RefreshCcwDot } from 'lucide-react'
 import { fmtTime } from '../time.js'
 

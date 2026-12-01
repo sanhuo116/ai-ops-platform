@@ -1148,8 +1148,13 @@ function aoRegPump() {
     .catch(() => { })
     .finally(() => { aoRegRunning = false; aoRegPump(); });
 }
+// 服务重启恢复：未完成 AO 任务重新入队续跑（runAoTask 按阶段产物断点复用），而非标 failed
 for (const t of listAoTasks({ limit: 200 })) {
-  if (t.status === 'running' || t.status === 'pending') updateAoTask(t.id, { status: 'failed', error: '服务重启中断，请重新提交', stage_detail: '已中断' });
+  if (t.status === 'running' || t.status === 'pending') {
+    updateAoTask(t.id, { status: 'queued', stage_detail: `服务重启，自动续跑（从 ${t.stage || 'export'} 阶段恢复）` });
+    aoEnqueue(t.id);
+    console.log(`[ao ${t.id}] 重启恢复：重新入队（stage=${t.stage}）`);
+  }
 }
 for (const r of listAoRegressions({ limit: 500 })) {
   if (r.status === 'running' || r.status === 'pending') updateAoRegression(r.id, { status: 'error', error: '服务重启中断，请重新发起', stage_detail: '已中断' });

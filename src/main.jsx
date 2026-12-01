@@ -273,6 +273,9 @@ createRoot(document.getElementById('root')).render(
         <Route path="/xs/new" element={<XsNew />} />
         <Route path="/xs/tasks" element={<XsTasks />} />
         <Route path="/xs/tasks/:id" element={<XsTaskDetail />} />
+        <Route path="/demo/new" element={<DemoNew />} />
+        <Route path="/demo/tasks" element={<DemoTasks />} />
+        <Route path="/demo/tasks/:id" element={<DemoTaskDetail />} />
         <Route path="/ao/new" element={<AoNew />} />
         <Route path="/ao/tasks" element={<AoTasks />} />
         <Route path="/ao/tasks/:id" element={<AoTaskDetail />} />
