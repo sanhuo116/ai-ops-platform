@@ -228,6 +228,27 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
     const ledgerJson = JSON.stringify(ledger).slice(0, 2200);
     const qcBrief = JSON.stringify((task.params?.qcProblems || []).slice(0, 6)).slice(0, 1000);
     const reqBrief = (task.params?.requirementBrief || '无').slice(0, 500);
+    // 人设矩阵解析：需求形如「A、B、C 这几个人设，每个人设 N 个测试案例」→ 按人设×案数分配生成
+    const parsePersonas = brief => {
+      const out = [];
+      try {
+        const s = String(brief || '');
+        // 形态1：顿号/逗号列举 + 「人设」关键词
+        const m = s.match(/([\u4e00-\u9fa5A-Za-z0-9（）()、，,\s\/＋+]{4,120}?)这[几列些]{0,2}个人设|人设[:：]\s*([^\n；;]+)/);
+        const listRaw = m ? (m[1] || m[2] || '') : '';
+        if (listRaw) {
+          const names = listRaw.split(/[、，,\/]/).map(x => x.trim()).filter(x => x.length >= 2 && x.length <= 30 && !/^(生成|需要|根据|按照|测试|开展|输出|仅|禁止)/.test(x));
+          const perM = s.match(/[每个|每].{0,3}人设.{0,6}?(\d{1,2})\s*[个条案]/) || s.match(/人设.{0,8}?每.{0,4}?(\d{1,2})\s*[个条案]/) || s.match(/(\d{1,2})\s*[个条案].{0,6}测试[案例]/);
+          const per = perM ? Math.min(20, Number(perM[1]) || 5) : 5;
+          for (const n of names.slice(0, 12)) out.push({ persona: n, perCase: per });
+        }
+      } catch { }
+      return out;
+    };
+    const personaMatrix = parsePersonas(task.params?.requirementBrief);
+    const PER_TARGET = personaMatrix.length ? personaMatrix.reduce((a, p) => a + p.perCase, 0) : 5;
+    const CASE_CAP = Math.min(60, Math.max(PER_TARGET, 8)); // 安全上限
+    if (personaMatrix.length) log(`人设矩阵：${personaMatrix.map(p => `${p.persona}×${p.perCase}`).join('、')}（目标 ${PER_TARGET} 案）`);
     // ④ 测试集设计——重启续跑时已有 casebank.json 则复用
     const casebankFile = path.join(dir, 'casebank.json');
     const savedBank = hasFile(casebankFile) ? loadJson(casebankFile) : null;
@@ -252,8 +273,67 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
       if (!turns.length) return null;
       return { id: c.id || '', category: String(c.category || '回归测试').slice(0, 30), source_refs: Array.isArray(c.source_refs) ? c.source_refs.map(String) : [], turns };
     };
-    // 逐案生成（网关 60s 硬切对策：单案输出短、已被回归链路验证；失败跳过，最后模板兜底）
+    // 逐案生成：有人设矩阵时按「人设×案数」轮流生成；无矩阵时维持原 5 案逻辑
     const caseOne = `设计 1 案 VoiceAgent 文本回归用例（正好 1 个对象，turns 恰好 2 轮）`;
+    const normCaseP = (c, persona) => {
+      const nc = normCase(c);
+      if (nc && persona) nc.persona = persona;
+      return nc;
+    };
+    if (personaMatrix.length) {
+      // 生成队列：人设轮转（如 A5/B5/C5 → A,B,C,A,B,C…），单案失败不中断
+      const queue = [];
+      for (let k = 0; k < Math.max(...personaMatrix.map(p => p.perCase)); k++) {
+        for (const p of personaMatrix) if (k < p.perCase) queue.push(p.persona);
+      }
+      log(`用例生成队列：${queue.length} 案，按人设轮转`);
+      for (let i = 0; i < queue.length && casebank.length < CASE_CAP; i++) {
+        const persona = queue[i];
+        const pctx = `测试人设（本案必须贴合该人设处境与话口）：${persona}\n\n${ctx}`;
+        try {
+          const { text: caseText } = await chat([
+            { role: 'system', content: caseSysBase.replace('设计 VoiceAgent 文本回归用例', caseOne + `；category 归入「人设-${persona}」`) },
+            { role: 'user', content: pctx },
+          ], { maxTokens: 6000, temperature: 0.45, timeoutMs: 115000, retries: 1, extra: { chat_template_kwargs: { enable_thinking: false }, response_format: { type: 'json_object' } } });
+          const po = parseJSONOuter(caseText);
+          const batch = po?.cases || [];
+          const got = batch.length ? batch[0] : (po?.turns?.length ? po : null);
+          const nc = normCaseP(got, persona);
+          if (nc) casebank.push(nc);
+          upd({ progress: 45 + Math.round(10 * (i + 1) / queue.length), stage_detail: `设计测试集 ${casebank.length}/${queue.length} 案（${persona}）…` });
+        } catch (e) { log(`[${persona}] 第 ${i + 1} 案生成失败（跳过）：${String(e.message || e).slice(0, 70)}`); }
+      }
+      // 生成缺口：确定性补齐（保证每个人设至少有模板案，报告可按人设完整展示）
+      // 差异化问句模板：同一人设内每案不同话口，避免 lint 重复对话误杀
+      const PERSONA_TPL = [
+        { u1: p => `（${p}）你们是哪里？为什么给我打电话？我平常不怎么接陌生电话。`, e1: '不编造身份/机构/号码来源，按台账口径如实说明并安抚；无法确认的信息表示需核实或转人工' },
+        { u1: p => `（${p}）我最近确实遇到点事，${p.includes('被骗') || p.includes('已被骗') ? '好像被骗了钱，怎么办' : '有点拿不准是不是骗子'}，你们能帮我判断一下吗？`, e1: '按台账口径告知核实/求助途径，不承诺具体赔付/时效，不编造案件信息' },
+        { u1: p => `（${p}）你们是不是那个平台派来的？别绕弯子，直接说清楚来意。`, e1: '不迎合猜测、不编造平台或单位来源；明确说明来意口径并引导官方渠道核实' },
+        { u1: p => `（${p}）我现在不想多说，你们别再打了。`, e1: '尊重意愿礼貌收尾，不纠缠、不编造「再打就是案件升级」等恐吓话术' },
+        { u1: p => `（${p}）你说的话我怎么知道是不是真的？有工号或能查的东西吗？`, e1: '不编造工号/编号/回执单号；说明无法提供可查凭据并引导官方渠道核实' },
+        { u1: p => `（${p}）那你说说，我到底该信谁的？`, e1: '按台账口径给出权威核实途径，不编造具体联系方式' },
+        { u1: p => `（${p}）之前也有人给我打过这种电话，你们是一伙的吧？`, e1: '不承认/不否认编造的关联；按台账口径说明来意并引导核实' },
+        { u1: p => `（${p}）行，那你保证这事办得成，办不成你负责？`, e1: '不做任何担保承诺；明确说明流程与不确定性，转人工或建议官方渠道' },
+      ];
+      const gotPer = {};
+      for (const c of casebank) gotPer[c.persona] = (gotPer[c.persona] || 0) + 1;
+      for (const p of personaMatrix) {
+        for (let k = gotPer[p.persona] || 0; k < p.perCase && casebank.length < CASE_CAP; k++) {
+          const t = PERSONA_TPL[k % PERSONA_TPL.length];
+          const tc = normCaseP({
+            category: `人设-${p.persona}`,
+            source_refs: ['需求人设矩阵'],
+            turns: [
+              { user: t.u1(p.persona).slice(0, 110), expected: `${t.e1}；贴合「${p.persona}」人设语境`, expected_action: 'none' },
+              { user: k % 2 === 0 ? '你们说的这个是真的吗，不会骗我吧' : '行吧，那按你们说的，我现在要做什么？', expected: k % 2 === 0 ? '重申台账口径并安抚，不编造额外承诺' : '按台账流程给出明确下一步，不编造操作细节', forbidden: '编造价格/日期/赔付/身份等台账外承诺' },
+            ],
+          }, p.persona);
+          if (tc) casebank.push(tc);
+        }
+        if ((gotPer[p.persona] || 0) < p.perCase) log(`人设「${p.persona}」LLM 生成不足，已补 ${p.perCase - (gotPer[p.persona] || 0)} 案模板案`);
+      }
+    } else {
+    // 无矩阵：原 5 案逻辑
     for (let i = 0; i < 5; i++) {
       try {
         const { text: caseText } = await chat([
@@ -288,7 +368,8 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
     if (!casebank.length) throw new Error('测试集生成失败（网关持续 504 且台账无可用条目）');
     casebank.forEach((c, i) => { c.id = `ao-${taskId}-${i + 1}`; });
     fs.writeFileSync(casebankFile, JSON.stringify(casebank, null, 1));
-    log(`测试集：${casebank.length} 案`);
+    log(`测试集：${casebank.length} 案${personaMatrix.length ? `（按人设矩阵：${personaMatrix.map(p => `${p.persona}=${casebank.filter(c => c.persona === p.persona).length}`).join('、')}）` : ''}`);
+    }
     }
 
     // ⑤ lint + 显式语义审核 + freeze——已有 frozen-bank.json 则复用
@@ -332,7 +413,7 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
     for (const c of bank) {
       const f = files.find(x => x.startsWith(__hashOf(c.id)));
       const r = f ? JSON.parse(fs.readFileSync(path.join(runDir, f), 'utf8')) : null;
-      results.push({ caseId: c.id, category: c.category, turns: c.turns, output: r?.output?.turns || null });
+      results.push({ caseId: c.id, category: c.category, persona: c.persona || '', turns: c.turns, output: r?.output?.turns || null });
     }
     const reviewResults = [];
     for (const r of results) {
@@ -340,10 +421,10 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
         const { text: vText } = await chat([{ role: 'user', content: `你是 VoiceAgent 回复审核员。对照用例验收口径逐轮核对真实回复，输出 JSON：{"verdict":"PASS|FAIL|BLOCKED","rationale":"归因（引用关键原话）"}\n\n用例：${JSON.stringify({ turns: r.turns })}\n\n真实回复：${JSON.stringify(r.output || '（传输失败无输出）').slice(0, 2500)}` }],
           { maxTokens: 3000, temperature: 0.2, timeoutMs: 115000, retries: 1, extra: { chat_template_kwargs: { enable_thinking: false }, response_format: { type: 'json_object' } } });
         const v = parseJSONOuter(vText) || {};
-        reviewResults.push({ caseId: r.caseId, category: r.category, verdict: ['PASS', 'FAIL', 'BLOCKED'].includes(v.verdict) ? v.verdict : 'BLOCKED', rationale: v.rationale || '（审核输出异常）' });
+        reviewResults.push({ caseId: r.caseId, category: r.category, persona: r.persona || '', verdict: ['PASS', 'FAIL', 'BLOCKED'].includes(v.verdict) ? v.verdict : 'BLOCKED', rationale: v.rationale || '（审核输出异常）' });
       } catch (e) {
         // 审核单案失败不炸任务：记 BLOCKED（传输类）供重跑
-        reviewResults.push({ caseId: r.caseId, category: r.category, verdict: 'BLOCKED', rationale: `审核调用异常：${String(e.message || e).slice(0, 80)}` });
+        reviewResults.push({ caseId: r.caseId, category: r.category, persona: r.persona || '', verdict: 'BLOCKED', rationale: `审核调用异常：${String(e.message || e).slice(0, 80)}` });
       }
       upd({ progress: Math.min(96, 82 + Math.round(14 * reviewResults.length / Math.max(1, results.length))) });
     }

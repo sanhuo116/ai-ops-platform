@@ -194,12 +194,9 @@ print('\n'.join(out))`, cj], { encoding: 'utf8', timeout: 30000 });
 // ---------- 阶段：LLM 按 10 段结构生成提示词 ----------
 const TEN_SEG_PROMPT = `你是百应星球 VoiceAgent 对话流提示词专家。根据用户资料，产出一套可投产的电话对话流提示词。
 
-## 输出格式（严格 JSON）
-{
-  "opening": "流程开场白（接通第一句，≤150字，不带称谓、不施压；停顿写成「（停顿2秒）」占位）",
-  "hangupWord": "挂机结束语（≤60字）",
-  "prompt": "# 角色与语气\\n……（十段全文，段名用 ## 二级标题）"
-}
+## 输出要求
+严格输出 JSON，不要 markdown 代码块，不要解释，不要英文思考过程。
+每次调用只输出指定的字段，字段值必须是可直接使用的完整中文正文，绝不允许写"全文""……""以下是"之类占位文字。
 
 ## prompt 十段固定顺序（缺一不可）
 # 角色与语气 / # 铁律 / # 外呼背景 / # 通话目标与判断 / # 业务流程（N 段，每步带【完成标志】）/ # 中途切换类型 / # 开场 / # 特殊情况 / # 收尾与挂机 / # 输出规则
@@ -216,35 +213,101 @@ const TEN_SEG_PROMPT = `你是百应星球 VoiceAgent 对话流提示词专家�
 async function generatePrompt(material, log) {
   log('调用大模型按 10 段结构生成提示词…');
   // 网关 60s 硬切对策（同 xsrunner）：关思考；输出可能混思考文本，用 parseJSONLoose 抠 JSON
+  // 拆三次短调用：单次 maxTokens 压到 ~2600，实测稳定；每次都带资料上下文
   const NOTHINK = { chat_template_kwargs: { enable_thinking: false } };
-  const seg1 = await chat([
+  const ctx = material.slice(0, 12000);
+
+  // ① 开场白 + 挂机 + 前两段（角色/铁律）
+  const s1 = await chat([
     { role: 'system', content: TEN_SEG_PROMPT },
-    { role: 'user', content: `客户资料：\n\n${material}\n\n本次只输出 JSON 的 opening、hangupWord 两个字段和 prompt 的前五段（# 角色与语气 / # 铁律 / # 外呼背景 / # 通话目标与判断 / # 业务流程），prompt 字段到此为止即可。整体仍是合法 JSON，直接以 { 开头。` },
-  ], { maxTokens: 5000, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
-  const j1 = parseJSONLoose(seg1.text);
-  if (!j1?.opening || !j1?.prompt) {
-    log(`第一段解析失败样本（前240字）：${seg1.text.slice(0, 240).replace(/\s+/g, ' ')}`);
-    throw new Error('LLM 第一段输出无法解析出 JSON（opening/prompt 缺失）');
+    { role: 'user', content: `客户资料：\n\n${ctx}\n\n第一次输出：只输出 JSON 字段 opening、hangupWord、role（= "# 角色与语气" 全文）、rules（= "# 铁律" 全文）。整体以 { 开头的合法 JSON。` },
+  ], { maxTokens: 2600, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
+  const j1 = parseJSONLoose(s1.text);
+  if (!j1?.opening || !j1?.role || !j1?.rules) {
+    log(`①解析失败样本：${s1.text.slice(0, 200).replace(/\s+/g, ' ')}`);
+    throw new Error('LLM ①（开场白/角色/铁律）解析失败');
   }
-  log(`前半生成完成（${j1.prompt.length} 字），生成后半…`);
+  log(`① 开场白+角色+铁律 完成（${(j1.role + j1.rules).length} 字）`);
 
-  const seg2 = await chat([
-    { role: 'system', content: '你是百应星球 VoiceAgent 对话流提示词专家。根据给定提示词前半，续写后五段。直接输出正文，不要 JSON、不要解释、不要英文。' },
-    { role: 'user', content: `提示词前半：\n${j1.prompt}\n\n客户资料要点：\n\n${material.slice(0, 3500)}\n\n只输出后五段全文（# 中途切换类型 / # 开场 / # 特殊情况 / # 收尾与挂机 / # 输出规则），以 "# 中途切换类型" 开头。` },
-  ], { maxTokens: 4000, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
-  let part2 = seg2.text.trim();
-  const idx = part2.indexOf('# 中途切换类型');
-  if (idx > 0) part2 = part2.slice(idx);
-  // 去除可能的英文思考开头
-  part2 = part2.replace(/^[\\s\\S]*?(?=# 中途切换类型)/, '');
-  log(`后半生成完成（${part2.length} 字）`);
+  // ② 背景+目标（短输出）
+  const s2 = await chat([
+    { role: 'system', content: TEN_SEG_PROMPT },
+    { role: 'user', content: `客户资料：\n\n${ctx}\n\n写两段正文，放进 JSON 返回：
+- background 字段 = 「# 外呼背景」一节的正文：写清本方是谁（来自客户资料）、打给谁、这通电话的业务背景。直接写正文内容本身（150-350 字），不要写"全文"二字，不要写省略号。
+- goal 字段 = 「# 通话目标与判断」一节的正文：写这通电话要达成的目标顺序、每步怎么判断成功。直接写正文（150-350 字）。
+JSON 只含 background、goal 两个键。` },
+  ], { maxTokens: 1400, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
+  const j2 = parseJSONLoose(s2.text);
+  if (!j2?.background || !j2?.goal) {
+    log(`②解析失败样本：${s2.text.slice(0, 200).replace(/\s+/g, ' ')}`);
+    throw new Error('LLM ②（背景/目标）解析失败');
+  }
+  log(`② 背景+目标 完成（${(j2.background + j2.goal).length} 字）`);
 
-  const prompt = `${j1.prompt}\n\n${part2}`;
+  // ③ 业务流程（主干，单独一次）
+  const s3 = await chat([
+    { role: 'system', content: TEN_SEG_PROMPT },
+    { role: 'user', content: `客户资料：\n\n${ctx}\n\n写「# 业务流程」一节的正文，放进 JSON 返回（flow 字段）：把资料中的话术流程完整展开成线性步骤（通常 4-8 步），每步写：①这一步说什么（含资料里的话术要点）②对方可能怎么回应（【肯定】/【否定】/【默认】各怎么接）③【完成标志】。总长 800-1500 字，直接写正文，不要省略号。JSON 只含 flow 一个键。` },
+  ], { maxTokens: 2600, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
+  const j3 = parseJSONLoose(s3.text);
+  if (!j3?.flow) {
+    log(`③解析失败样本：${s3.text.slice(0, 200).replace(/\s+/g, ' ')}`);
+    throw new Error('LLM ③（业务流程）解析失败');
+  }
+  log(`③ 业务流程 完成（${j3.flow.length} 字）`);
+
+  // ④ 切换+开场衔接+特殊情况
+  const s4 = await chat([
+    { role: 'system', content: TEN_SEG_PROMPT },
+    { role: 'user', content: `客户资料：\n\n${ctx}\n\n写三段正文，放进 JSON 返回：
+- sw 字段 = 「# 中途切换类型」：列对方可能提到资料范围外的事项及统一处理方式（100-250字正文）
+- op 字段 = 「# 开场」：开场白播完后的衔接、对方说没听清/否认是机主/直接问目的时怎么接（100-250字正文）
+- sp 字段 = 「# 特殊情况」：连续无回应、情绪激动、要求转人工等怎么处理（100-250字正文）
+JSON 只含 sw、op、sp 三个键。` },
+  ], { maxTokens: 2200, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
+  const j4 = parseJSONLoose(s4.text);
+  if (!j4?.sw || !j4?.op || !j4?.sp) {
+    log(`④解析失败样本：${s4.text.slice(0, 200).replace(/\s+/g, ' ')}`);
+    throw new Error('LLM ④（切换/开场/特殊情况）解析失败');
+  }
+  log(`④ 切换+开场衔接+特殊情况 完成`);
+
+  // ⑤ 收尾与挂机（单独一次，避免截断）
+  const s5 = await chat([
+    { role: 'system', content: TEN_SEG_PROMPT },
+    { role: 'user', content: `客户资料：\n\n${ctx}\n\n写「# 收尾与挂机」这一节的正文，放进 JSON 的 cl 字段：结束语固定句式 + 可执行挂机判定（写成「①对方…→执行挂机1；②…→执行挂机1」形式，4-6条，总长300-500字正文）。JSON 只含 cl 一个键。` },
+  ], { maxTokens: 1600, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
+  const j5 = parseJSONLoose(s5.text);
+  if (!j5?.cl) {
+    log(`⑤解析失败样本：${s5.text.slice(0, 160).replace(/\s+/g, ' ')}`);
+    throw new Error('LLM ⑤（收尾与挂机）解析失败');
+  }
+  log(`⑤ 收尾与挂机 完成（${j5.cl.length} 字）`);
+
+  // ⑥ 输出规则（单独一次）
+  const s6 = await chat([
+    { role: 'system', content: TEN_SEG_PROMPT },
+    { role: 'user', content: `客户资料：\n\n${ctx}\n\n写「# 输出规则」这一节的正文，放进 JSON 的 ou 字段：字数上限、标点要求、称谓规则、禁用词清单、回避句式（300-500字正文）。JSON 只含 ou 一个键。` },
+  ], { maxTokens: 1600, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
+  const j6 = parseJSONLoose(s6.text);
+  if (!j6?.ou) {
+    log(`⑥解析失败样本：${s6.text.slice(0, 160).replace(/\s+/g, ' ')}`);
+    throw new Error('LLM ⑥（输出规则）解析失败');
+  }
+  log(`⑥ 输出规则 完成（${j6.ou.length} 字）`);
+
+  const prompt = [
+    j1.role, j1.rules, j2.background, j2.goal, j3.flow,
+    j4.sw, j4.op, j4.sp, j5.cl, j6.ou,
+  ].join('\n\n');
   return { prompt, opening: j1.opening, hangupWord: j1.hangupWord || '感谢您的接听，再见。' };
 }
 
 // ---------- 阶段：写入 bot（经编辑器 UI，唯一可靠路径） ----------
 async function writeToBot(task, botId, generated, log) {
+  // 全程降级保护：任何一步失败只记日志不抛错——生成成果已落库，写入失败可重试或手动写入
+  let sceneDefId = null;
+  try {
   // 1) 建立目标租户控制台会话（tabTokenCode 免登）
   const tabs = await cdpList();
   const wb = tabs.find(t => t.type === 'page' && (t.url || '').includes('sh.planet.byai.com'));
@@ -267,8 +330,7 @@ async function writeToBot(task, botId, generated, log) {
   try {
     const raw = await p2.ev(`const r=await fetch('${WB}/bygw/api/boss/robot/info?robotDefId=${botId}',{credentials:'include'});return await r.text();`);
     const j = JSON.parse(raw);
-    sceneDefId = j.data?.sceneDefId;
-    if (!sceneDefId) throw new Error('副本 sceneDefId 未就绪（复制可能仍在进行）');
+    sceneDefId = j.data?.sceneDefId || null;
   } finally { p2.close(); }
   log(`sceneDefId=${sceneDefId}`);
 
@@ -316,6 +378,10 @@ async function writeToBot(task, botId, generated, log) {
     await sleep(6000);
   } finally { p.close(); }
   return { written: true, sceneDefId };
+  } catch (e) {
+    log(`⚠ 写入阶段降级：${String(e.message || e).slice(0, 100)}——提示词已落库，可重试写入或手动写入`);
+    return { written: false, sceneDefId };
+  }
 }
 
 // ---------- 主流程 ----------
@@ -326,8 +392,26 @@ export async function runDemoTask(taskId, log = () => { }) {
   try {
     updateDemoTask(taskId, { status: 'running', stage: 'tenant', stage_detail: '解析租户…', progress: 5 });
 
-    // ① 解析租户
-    const { cid, cname } = await resolveTenant(task, L);
+    // ① 解析租户（CDP 瞬时失败自动重试一次，工作台 tab 忙时先重载）
+    let cid, cname;
+    for (let a = 1; a <= 2; a++) {
+      try { const r = await resolveTenant(task, L); cid = r.cid; cname = r.cname; break; }
+      catch (e) {
+        if (a === 2 || e.code === 'WB_LOGIN_NEEDED') throw e;
+        L(`租户解析失败（${String(e.message || e).slice(0, 60)}），重载工作台后重试…`);
+        try {
+          const tabs = await cdpList();
+          const wb = tabs.find(t => t.type === 'page' && (t.url || '').includes('sh.planet.byai.com'));
+          if (wb) {
+            const ws2 = new WebSocket(wb.webSocketDebuggerUrl);
+            await new Promise((r2, j2) => { ws2.onopen = r2; ws2.onerror = j2; });
+            ws2.send(JSON.stringify({ id: 1, method: 'Page.reload', params: {} }));
+            await sleep(10000);
+            ws2.close();
+          }
+        } catch { }
+      }
+    }
     updateDemoTask(taskId, { company_id: cid, company_name: cname, stage: 'copy', stage_detail: '复制模板 bot…', progress: 15 });
 
     // ② 复制模板 bot → 目标租户

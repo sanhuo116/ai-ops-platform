@@ -188,7 +188,7 @@ export function AoTaskDetail() {
                 <div key={r.caseId} className="py-2 flex items-start gap-3 text-sm">
                   <RegBadge status={r.verdict.toLowerCase()} />
                   <div className="min-w-0">
-                    <div className="font-medium">{r.caseId} <span className="text-xs text-slate-400">({r.category})</span></div>
+                    <div className="font-medium">{r.caseId} {r.persona && <span className="badge bg-violet-50 text-violet-700">{r.persona}</span>} <span className="text-xs text-slate-400">({r.category})</span></div>
                     <div className="text-xs text-slate-500 mt-0.5">{r.rationale}</div>
                   </div>
                 </div>
