@@ -460,6 +460,7 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
     try {
       const px = path.join(dir, 'personas.xlsx');
       if (hasFile(px)) {
+        fs.copyFileSync(px, path.join(dir, 'reports', 'personas.xlsx'));
         addAoReport(taskId, { storedName: 'personas.xlsx', origName: `人设矩阵_${task.name || taskId}.xlsx`, size: fs.statSync(px).size, source: 'auto', note: '人设覆盖矩阵（Prompt/错误特征/导入变量/覆盖标签）' });
         log('人设矩阵 Excel 已挂到报告区：personas.xlsx');
       }
