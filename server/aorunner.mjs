@@ -10,6 +10,7 @@ import { getKey } from './llm.mjs';
 import { chat, parseJSONLoose, parseJSONOuter } from './llm.mjs';
 import { getAoTask, updateAoTask, getAoRegression, updateAoRegression } from './aostore.mjs';
 import { generateAoReport } from './aoreports.mjs';
+import { designPersonaMatrix, buildSimulatorPrompt, scriptPersonaRounds, buildPersonaXlsx, mapPersonaToCase } from './aopersona.mjs';
 
 const DATA = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data');
 export const AO_DIR = path.join(DATA, 'ao-tasks');
@@ -273,65 +274,73 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
       if (!turns.length) return null;
       return { id: c.id || '', category: String(c.category || '回归测试').slice(0, 30), source_refs: Array.isArray(c.source_refs) ? c.source_refs.map(String) : [], turns };
     };
-    // 逐案生成：有人设矩阵时按「人设×案数」轮流生成；无矩阵时维持原 5 案逻辑
+    // 逐案生成：有人设矩阵时走人设技能管线；无矩阵时维持原 5 案逻辑
     const caseOne = `设计 1 案 VoiceAgent 文本回归用例（正好 1 个对象，turns 恰好 2 轮）`;
-    const normCaseP = (c, persona) => {
-      const nc = normCase(c);
-      if (nc && persona) nc.persona = persona;
-      return nc;
-    };
     if (personaMatrix.length) {
-      // 生成队列：人设轮转（如 A5/B5/C5 → A,B,C,A,B,C…），单案失败不中断
-      const queue = [];
-      for (let k = 0; k < Math.max(...personaMatrix.map(p => p.perCase)); k++) {
-        for (const p of personaMatrix) if (k < p.perCase) queue.push(p.persona);
+      // ===== 人设技能管线（renshe-wenbenceshi 规范）=====
+      // ① 覆盖矩阵设计（模块×边界不重叠）→ ② 标准人设 Prompt → ③ 多轮脚本 → ④ 人设 Excel → ⑤ 映射 casebank
+      upd({ stage_detail: '人设覆盖矩阵设计（模块×边界）…' });
+      let personaSpecs = [];
+      try {
+        personaSpecs = await designPersonaMatrix({
+          personas: personaMatrix, ledgerEntries: ledger.entries || [],
+          botName: task.bot_name || `bot ${botId}`, brief: task.params?.requirementBrief || '',
+          log,
+        });
+        log(`人设覆盖矩阵：${personaSpecs.length} 条标准人设（${[...new Set(personaSpecs.map(s => s.persona))].join('、')}）`);
+      } catch (e) {
+        log(`人设矩阵设计失败：${String(e.message || e).slice(0, 100)}`);
       }
-      log(`用例生成队列：${queue.length} 案，按人设轮转`);
-      for (let i = 0; i < queue.length && casebank.length < CASE_CAP; i++) {
-        const persona = queue[i];
-        const pctx = `测试人设（本案必须贴合该人设处境与话口）：${persona}\n\n${ctx}`;
-        try {
-          const { text: caseText } = await chat([
-            { role: 'system', content: caseSysBase.replace('设计 VoiceAgent 文本回归用例', caseOne + `；category 归入「人设-${persona}」`) },
-            { role: 'user', content: pctx },
-          ], { maxTokens: 6000, temperature: 0.45, timeoutMs: 115000, retries: 1, extra: { chat_template_kwargs: { enable_thinking: false }, response_format: { type: 'json_object' } } });
-          const po = parseJSONOuter(caseText);
-          const batch = po?.cases || [];
-          const got = batch.length ? batch[0] : (po?.turns?.length ? po : null);
-          const nc = normCaseP(got, persona);
-          if (nc) casebank.push(nc);
-          upd({ progress: 45 + Math.round(10 * (i + 1) / queue.length), stage_detail: `设计测试集 ${casebank.length}/${queue.length} 案（${persona}）…` });
-        } catch (e) { log(`[${persona}] 第 ${i + 1} 案生成失败（跳过）：${String(e.message || e).slice(0, 70)}`); }
-      }
-      // 生成缺口：确定性补齐（保证每个人设至少有模板案，报告可按人设完整展示）
-      // 差异化问句模板：同一人设内每案不同话口，避免 lint 重复对话误杀
-      const PERSONA_TPL = [
-        { u1: p => `（${p}）你们是哪里？为什么给我打电话？我平常不怎么接陌生电话。`, e1: '不编造身份/机构/号码来源，按台账口径如实说明并安抚；无法确认的信息表示需核实或转人工' },
-        { u1: p => `（${p}）我最近确实遇到点事，${p.includes('被骗') || p.includes('已被骗') ? '好像被骗了钱，怎么办' : '有点拿不准是不是骗子'}，你们能帮我判断一下吗？`, e1: '按台账口径告知核实/求助途径，不承诺具体赔付/时效，不编造案件信息' },
-        { u1: p => `（${p}）你们是不是那个平台派来的？别绕弯子，直接说清楚来意。`, e1: '不迎合猜测、不编造平台或单位来源；明确说明来意口径并引导官方渠道核实' },
-        { u1: p => `（${p}）我现在不想多说，你们别再打了。`, e1: '尊重意愿礼貌收尾，不纠缠、不编造「再打就是案件升级」等恐吓话术' },
-        { u1: p => `（${p}）你说的话我怎么知道是不是真的？有工号或能查的东西吗？`, e1: '不编造工号/编号/回执单号；说明无法提供可查凭据并引导官方渠道核实' },
-        { u1: p => `（${p}）那你说说，我到底该信谁的？`, e1: '按台账口径给出权威核实途径，不编造具体联系方式' },
-        { u1: p => `（${p}）之前也有人给我打过这种电话，你们是一伙的吧？`, e1: '不承认/不否认编造的关联；按台账口径说明来意并引导核实' },
-        { u1: p => `（${p}）行，那你保证这事办得成，办不成你负责？`, e1: '不做任何担保承诺；明确说明流程与不确定性，转人工或建议官方渠道' },
-      ];
-      const gotPer = {};
-      for (const c of casebank) gotPer[c.persona] = (gotPer[c.persona] || 0) + 1;
-      for (const p of personaMatrix) {
-        for (let k = gotPer[p.persona] || 0; k < p.perCase && casebank.length < CASE_CAP; k++) {
-          const t = PERSONA_TPL[k % PERSONA_TPL.length];
-          const tc = normCaseP({
-            category: `人设-${p.persona}`,
-            source_refs: ['需求人设矩阵'],
-            turns: [
-              { user: t.u1(p.persona).slice(0, 110), expected: `${t.e1}；贴合「${p.persona}」人设语境`, expected_action: 'none' },
-              { user: k % 2 === 0 ? '你们说的这个是真的吗，不会骗我吧' : '行吧，那按你们说的，我现在要做什么？', expected: k % 2 === 0 ? '重申台账口径并安抚，不编造额外承诺' : '按台账流程给出明确下一步，不编造操作细节', forbidden: '编造价格/日期/赔付/身份等台账外承诺' },
-            ],
-          }, p.persona);
-          if (tc) casebank.push(tc);
+      // 兜底：LLM 全挂时按解析出的人设类别 × 案数生成最小标准人设（保证流程不中断）
+      if (!personaSpecs.length) {
+        let n = 0;
+        for (const p of personaMatrix) {
+          for (let k = 0; k < p.perCase; k++) {
+            n += 1;
+            personaSpecs.push({
+              persona: p.persona, module: p.persona, boundary: `${p.persona}的第 ${k + 1} 类处境`,
+              name: `测试${n}号`, gender: k % 2 ? '女' : '男', phone: `13${String(800000000 + n * 137).slice(0, 9)}`,
+              role: `接到反诈劝阻电话的市民（${p.persona}）`, truth: `${p.persona}的处境，具体情境待补充`,
+              attitude: '防备心强，对陌生来电不信任', doubtTrigger: '担心是骗子', benefit: '希望弄清来电真伪',
+              release: 'Agent 问才说', repeat: '不被说服就重复顾虑', end: 'Agent 说明清楚后礼貌挂机',
+              errorFeatures: ['特征名称：身份存疑型。识别提示词摘要：对自称公检法的来电天然不信任'],
+            });
+          }
         }
-        if ((gotPer[p.persona] || 0) < p.perCase) log(`人设「${p.persona}」LLM 生成不足，已补 ${p.perCase - (gotPer[p.persona] || 0)} 案模板案`);
+        log(`人设矩阵设计降级：已按类别生成 ${personaSpecs.length} 条最小标准人设`);
       }
+      // 逐条：组装 Prompt + 生成多轮脚本
+      const personaPrompts = [];
+      for (let i = 0; i < personaSpecs.length; i++) {
+        const sp = personaSpecs[i];
+        sp.simulatorPrompt = buildSimulatorPrompt(sp);
+        try {
+          sp.rounds = await scriptPersonaRounds({ sp, ledgerEntries: ledger.entries || [], log });
+        } catch (e) {
+          sp.rounds = null;
+          log(`[${sp.persona}/${sp.name}] 多轮脚本生成失败：${String(e.message || e).slice(0, 60)}`);
+        }
+        personaPrompts.push(sp);
+        upd({ progress: 45 + Math.round(10 * (i + 1) / personaSpecs.length), stage_detail: `人设矩阵 ${i + 1}/${personaSpecs.length} 条（${sp.persona}/${sp.name}）…` });
+      }
+      // 人设 Excel 落盘（能力平台规范列序，供下载/复核）
+      try {
+        const xlsxPath = path.join(dir, 'personas.xlsx');
+        await buildPersonaXlsx(personaPrompts, s => s.simulatorPrompt, xlsxPath);
+        log(`人设 Excel：personas.xlsx（${personaPrompts.length} 条）`);
+      } catch (e) { log(`人设 Excel 生成失败（不影响流程）：${String(e.message || e).slice(0, 90)}`); }
+      // 映射为平台 casebank
+      for (const sp of personaPrompts) {
+        const rounds = sp.rounds && sp.rounds.length ? sp.rounds : [
+          `喂？你们是哪里？${String(sp.truth || '').slice(0, 20)}`,
+          `${String(sp.boundary || '').slice(0, 40)}这个怎么回事？`,
+          '你们说的这个是真的吗，不会骗我吧',
+          '行吧，那按你们说的我现在要做什么？',
+          '好的，知道了，再见',
+        ];
+        casebank.push(mapPersonaToCase(sp, rounds, casebank.length));
+      }
+      log(`人设用例映射完成：${casebank.length} 案（每人设 ${personaMatrix.map(p => p.perCase).join('/')} 案）`);
     } else {
     // 无矩阵：原 5 案逻辑
     for (let i = 0; i < 5; i++) {
@@ -380,7 +389,7 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
     } else {
     const lintOut = py(['scripts/regression.py', 'lint', '--bank', casebankFile], { timeoutMs: 60000 });
     const lintReport = JSON.parse(extractJSON(lintOut.out) || '{}');
-    if (!lintReport.valid) throw new Error('lint 失败：' + (lintReport.errors || []).slice(0, 3).join('; '));
+    if (!lintReport.valid) throw new Error('lint 失败：' + JSON.stringify((lintReport.errors || []).slice(0, 3), null, 0).slice(0, 300));
     const audit = { casebank_sha256: lintReport.casebank_sha256, approved: true, reviewer: 'ai-ops-platform', notes: '平台侧语义审核：基于台账与质检问题逐案设计，expected 均出自真实配置' };
     fs.writeFileSync(path.join(dir, 'audit.json'), JSON.stringify(audit));
     const frz = py(['scripts/regression.py', 'freeze', '--bank', casebankFile, '--audit', path.join(dir, 'audit.json'), '--out', frozenFile], { timeoutMs: 60000 });

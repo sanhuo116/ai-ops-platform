@@ -214,14 +214,15 @@ async function generatePrompt(material, log) {
   log('调用大模型按 10 段结构生成提示词…');
   // 网关 60s 硬切对策（同 xsrunner）：关思考；输出可能混思考文本，用 parseJSONLoose 抠 JSON
   // 拆三次短调用：单次 maxTokens 压到 ~2600，实测稳定；每次都带资料上下文
-  const NOTHINK = { chat_template_kwargs: { enable_thinking: false } };
+  const NOTHINK = { chat_template_kwargs: { enable_thinking: false }, response_format: { type: 'json_object' } };
+  const NOTHINK_PLAIN = { chat_template_kwargs: { enable_thinking: false } };
   const ctx = material.slice(0, 12000);
 
   // ① 开场白 + 挂机 + 前两段（角色/铁律）
   const s1 = await chat([
     { role: 'system', content: TEN_SEG_PROMPT },
     { role: 'user', content: `客户资料：\n\n${ctx}\n\n第一次输出：只输出 JSON 字段 opening、hangupWord、role（= "# 角色与语气" 全文）、rules（= "# 铁律" 全文）。整体以 { 开头的合法 JSON。` },
-  ], { maxTokens: 2600, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
+  ], { maxTokens: 4000, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
   const j1 = parseJSONLoose(s1.text);
   if (!j1?.opening || !j1?.role || !j1?.rules) {
     log(`①解析失败样本：${s1.text.slice(0, 200).replace(/\s+/g, ' ')}`);
@@ -236,7 +237,7 @@ async function generatePrompt(material, log) {
 - background 字段 = 「# 外呼背景」一节的正文：写清本方是谁（来自客户资料）、打给谁、这通电话的业务背景。直接写正文内容本身（150-350 字），不要写"全文"二字，不要写省略号。
 - goal 字段 = 「# 通话目标与判断」一节的正文：写这通电话要达成的目标顺序、每步怎么判断成功。直接写正文（150-350 字）。
 JSON 只含 background、goal 两个键。` },
-  ], { maxTokens: 1400, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
+  ], { maxTokens: 2600, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
   const j2 = parseJSONLoose(s2.text);
   if (!j2?.background || !j2?.goal) {
     log(`②解析失败样本：${s2.text.slice(0, 200).replace(/\s+/g, ' ')}`);
@@ -244,17 +245,19 @@ JSON 只含 background、goal 两个键。` },
   }
   log(`② 背景+目标 完成（${(j2.background + j2.goal).length} 字）`);
 
-  // ③ 业务流程（主干，单独一次）
+  // ③ 业务流程（主干，单独一次；输出纯文本，更快更稳）
   const s3 = await chat([
     { role: 'system', content: TEN_SEG_PROMPT },
-    { role: 'user', content: `客户资料：\n\n${ctx}\n\n写「# 业务流程」一节的正文，放进 JSON 返回（flow 字段）：把资料中的话术流程完整展开成线性步骤（通常 4-8 步），每步写：①这一步说什么（含资料里的话术要点）②对方可能怎么回应（【肯定】/【否定】/【默认】各怎么接）③【完成标志】。总长 800-1500 字，直接写正文，不要省略号。JSON 只含 flow 一个键。` },
-  ], { maxTokens: 2600, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
-  const j3 = parseJSONLoose(s3.text);
-  if (!j3?.flow) {
-    log(`③解析失败样本：${s3.text.slice(0, 200).replace(/\s+/g, ' ')}`);
-    throw new Error('LLM ③（业务流程）解析失败');
+    { role: 'user', content: `请直接用中文输出。客户资料：\n\n${ctx}\n\n写「# 业务流程」这一节的完整正文（以"# 业务流程"标题行开头）：把资料中的话术流程完整展开成线性步骤（通常 4-8 步），每步写：①这一步说什么（含资料里的话术要点）②对方可能怎么回应（【肯定】/【否定】/【默认】各怎么接）③【完成标志】。总长 800-1500 字，直接输出正文，不要 JSON、不要解释、不要省略号。` },
+  ], { maxTokens: 3000, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK_PLAIN });
+  let flow = s3.text.trim();
+  const fi = flow.indexOf('# 业务流程');
+  if (fi >= 0) flow = flow.slice(fi);
+  if (flow.length < 200) {
+    log(`③解析失败样本：${flow.slice(0, 160).replace(/\s+/g, ' ')}`);
+    throw new Error('LLM ③（业务流程）输出过短');
   }
-  log(`③ 业务流程 完成（${j3.flow.length} 字）`);
+  log(`③ 业务流程 完成（${flow.length} 字）`);
 
   // ④ 切换+开场衔接+特殊情况
   const s4 = await chat([
@@ -264,7 +267,7 @@ JSON 只含 background、goal 两个键。` },
 - op 字段 = 「# 开场」：开场白播完后的衔接、对方说没听清/否认是机主/直接问目的时怎么接（100-250字正文）
 - sp 字段 = 「# 特殊情况」：连续无回应、情绪激动、要求转人工等怎么处理（100-250字正文）
 JSON 只含 sw、op、sp 三个键。` },
-  ], { maxTokens: 2200, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
+  ], { maxTokens: 3200, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
   const j4 = parseJSONLoose(s4.text);
   if (!j4?.sw || !j4?.op || !j4?.sp) {
     log(`④解析失败样本：${s4.text.slice(0, 200).replace(/\s+/g, ' ')}`);
@@ -272,33 +275,37 @@ JSON 只含 sw、op、sp 三个键。` },
   }
   log(`④ 切换+开场衔接+特殊情况 完成`);
 
-  // ⑤ 收尾与挂机（单独一次，避免截断）
+  // ⑤ 收尾与挂机（纯文本输出，最快最稳）
   const s5 = await chat([
     { role: 'system', content: TEN_SEG_PROMPT },
-    { role: 'user', content: `客户资料：\n\n${ctx}\n\n写「# 收尾与挂机」这一节的正文，放进 JSON 的 cl 字段：结束语固定句式 + 可执行挂机判定（写成「①对方…→执行挂机1；②…→执行挂机1」形式，4-6条，总长300-500字正文）。JSON 只含 cl 一个键。` },
-  ], { maxTokens: 1600, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
-  const j5 = parseJSONLoose(s5.text);
-  if (!j5?.cl) {
-    log(`⑤解析失败样本：${s5.text.slice(0, 160).replace(/\s+/g, ' ')}`);
-    throw new Error('LLM ⑤（收尾与挂机）解析失败');
+    { role: 'user', content: `请直接用中文输出。客户资料：\n\n${ctx}\n\n写「# 收尾与挂机」这一节的完整正文（以"# 收尾与挂机"标题行开头）：结束语固定句式 + 可执行挂机判定（写成「①对方…→执行挂机1；②…→执行挂机1」形式，4-6条，总长300-500字正文）。直接输出正文，不要 JSON、不要解释、不要英文。` },
+  ], { maxTokens: 2000, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK_PLAIN });
+  let close = s5.text.trim();
+  const ci = close.indexOf('# 收尾与挂机');
+  if (ci >= 0) close = close.slice(ci);
+  if (close.length < 80) {
+    log(`⑤解析失败样本：${close.slice(0, 160).replace(/\s+/g, ' ')}`);
+    throw new Error('LLM ⑤（收尾与挂机）输出过短');
   }
-  log(`⑤ 收尾与挂机 完成（${j5.cl.length} 字）`);
+  log(`⑤ 收尾与挂机 完成（${close.length} 字）`);
 
-  // ⑥ 输出规则（单独一次）
+  // ⑥ 输出规则（纯文本输出）
   const s6 = await chat([
     { role: 'system', content: TEN_SEG_PROMPT },
-    { role: 'user', content: `客户资料：\n\n${ctx}\n\n写「# 输出规则」这一节的正文，放进 JSON 的 ou 字段：字数上限、标点要求、称谓规则、禁用词清单、回避句式（300-500字正文）。JSON 只含 ou 一个键。` },
-  ], { maxTokens: 1600, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
-  const j6 = parseJSONLoose(s6.text);
-  if (!j6?.ou) {
-    log(`⑥解析失败样本：${s6.text.slice(0, 160).replace(/\s+/g, ' ')}`);
-    throw new Error('LLM ⑥（输出规则）解析失败');
+    { role: 'user', content: `请直接用中文输出。客户资料：\n\n${ctx}\n\n写「# 输出规则」这一节的完整正文（以"# 输出规则"标题行开头）：字数上限、标点要求、称谓规则、禁用词清单、回避句式（300-500字正文）。直接输出正文，不要 JSON、不要解释、不要英文。` },
+  ], { maxTokens: 2000, temperature: 0.3, timeoutMs: 130000, retries: 3, extra: NOTHINK_PLAIN });
+  let outrules = s6.text.trim();
+  const oi = outrules.indexOf('# 输出规则');
+  if (oi >= 0) outrules = outrules.slice(oi);
+  if (outrules.length < 80) {
+    log(`⑥解析失败样本：${outrules.slice(0, 160).replace(/\s+/g, ' ')}`);
+    throw new Error('LLM ⑥（输出规则）输出过短');
   }
-  log(`⑥ 输出规则 完成（${j6.ou.length} 字）`);
+  log(`⑥ 输出规则 完成（${outrules.length} 字）`);
 
   const prompt = [
-    j1.role, j1.rules, j2.background, j2.goal, j3.flow,
-    j4.sw, j4.op, j4.sp, j5.cl, j6.ou,
+    j1.role, j1.rules, j2.background, j2.goal, flow,
+    j4.sw, j4.op, j4.sp, close, outrules,
   ].join('\n\n');
   return { prompt, opening: j1.opening, hangupWord: j1.hangupWord || '感谢您的接听，再见。' };
 }
