@@ -9,9 +9,10 @@ import { spawnSync } from 'node:child_process';
 import { getKey } from './llm.mjs';
 import { chat, parseJSONLoose, parseJSONOuter } from './llm.mjs';
 import { getAoTask, updateAoTask, getAoRegression, updateAoRegression } from './aostore.mjs';
+import { generateAoReport } from './aoreports.mjs';
 
 const DATA = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data');
-const AO_DIR = path.join(DATA, 'ao-tasks');
+export const AO_DIR = path.join(DATA, 'ao-tasks');
 export const AO_UPLOAD_DIR = path.join(DATA, 'ao-uploads');
 fs.mkdirSync(AO_DIR, { recursive: true });
 fs.mkdirSync(AO_UPLOAD_DIR, { recursive: true });
@@ -359,6 +360,12 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
       result: { stat, ledgerEntries: ledger.entries?.length || 0, casebank: casebank.length, review: reviewResults, runDir: path.join(dir, 'run-v0'), note: '开发态验收不自动发布；修复写入（iteration.py）需用户明确授权后执行' },
     });
     log(`任务完成：PASS ${stat.pass} / FAIL ${stat.fail} / BLOCKED ${stat.blocked}`);
+
+    // 自动生成优化报告（DOCX）挂到任务库；失败不影响任务状态
+    try {
+      const rep = generateAoReport(taskId, { ...task, status: 'done', stage_detail: '完成（基线 v0 已审核；修复迭代需另行授权）' });
+      log(`优化报告已生成：${rep.name}`);
+    } catch (e) { log(`优化报告生成失败（不影响任务）：${String(e.message || e).slice(0, 120)}`); }
   } catch (e) {
     console.error(`[ao ${taskId}] 失败:`, e);
     upd({ status: 'failed', error: String(e.message || e).slice(0, 400), stage_detail: '失败' });

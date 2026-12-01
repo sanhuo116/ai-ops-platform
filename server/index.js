@@ -1093,7 +1093,8 @@ function scanXsFiles(id) {
 
 // ============ Agent自动优化（voiceagent-evidence-driven-optimizer 平台化） ============
 import { createAoTask, updateAoTask, getAoTask, listAoTasks, createAoRegression, updateAoRegression, getAoRegression, listAoRegressions } from './aostore.mjs';
-import { runAoTask, runAoRegression, AO_UPLOAD_DIR } from './aorunner.mjs';
+import { runAoTask, runAoRegression, AO_UPLOAD_DIR, AO_DIR } from './aorunner.mjs';
+import { listAoReports, addAoReport, getAoReport, deleteAoReport, generateAoReport } from './aoreports.mjs';
 import { checkLlmBot, checkLlmBotSync } from './botguard.mjs';
 import { planetQrAuthorizeUrl, planetSessionStatus, planetQrExchange } from './planetqr.mjs';
 
@@ -1248,7 +1249,61 @@ route('GET', /^\/api\/ao\/tasks\/([\w-]+)$/, m => {
   return ok(t);
 });
 
-// 从 AI质检（Agent质检）问题发起回归测试（zj 质检问题 → ao_regressions）
+// ============ AO 优化报告：列表 / 上传 / 下载 / 删除 / 重新生成 ============
+route('GET', /^\/api\/ao\/tasks\/([\w-]+)\/reports$/, m => {
+  const t = getAoTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  return ok({ rows: listAoReports(m[1]) });
+});
+
+route('POST', /^\/api\/ao\/tasks\/([\w-]+)\/reports$/, async (m, body, q, req, headers) => {
+  const t = getAoTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  const bm = /boundary=(.+)$/.exec(headers['content-type'] || '');
+  if (!bm) return bad('需要 multipart/form-data（字段 file）');
+  const { file } = await parseMultipart(req, bm[1].replace(/^"|"$/g, ''));
+  if (!file) return bad('缺少文件字段 file');
+  const ext = path.extname(file.name).toLowerCase();
+  if (!['.docx', '.doc', '.pdf', '.xlsx', '.xls', '.csv', '.md', '.txt', '.html'].includes(ext)) return bad(`不支持的报告类型 ${ext}`);
+  const rd = path.join(AO_DIR, m[1], 'reports');
+  fs.mkdirSync(rd, { recursive: true });
+  const storedName = `${Date.now().toString(36)}${ext}`;
+  fs.writeFileSync(path.join(rd, storedName), file.content);
+  const row = addAoReport(m[1], { storedName, origName: file.name, size: file.content.length, source: 'manual' });
+  return ok(row, 201);
+});
+
+route('GET', /^\/api\/ao\/tasks\/([\w-]+)\/reports\/([\w.-]+)\/download$/, (m, _b, _q, _req, _headers, res) => {
+  const r = getAoReport(m[1], m[2]);
+  if (!r) return notFound('报告不存在');
+  const f = path.join(AO_DIR, m[1], 'reports', r.file);
+  if (!fs.existsSync(f)) return notFound('报告文件已丢失');
+  res.writeHead(200, {
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.name)}`,
+  });
+  fs.createReadStream(f).pipe(res);
+});
+
+route('DELETE', /^\/api\/ao\/tasks\/([\w-]+)\/reports\/([\w-]+)$/, m => {
+  if (!getAoTask(m[1])) return notFound('任务不存在');
+  const okDel = deleteAoReport(m[1], m[2]);
+  if (!okDel) return notFound('报告不存在');
+  return ok({ deleted: true });
+});
+
+// 手动（重新）生成平台标准优化报告
+route('POST', /^\/api\/ao\/tasks\/([\w-]+)\/reports\/generate$/, m => {
+  const t = getAoTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  if (t.status !== 'done') return bad('任务未完成，无法生成报告');
+  try {
+    return ok(generateAoReport(m[1], t));
+  } catch (e) {
+    return bad(String(e.message || e).slice(0, 300));
+  }
+});
+
 // 数据边界：只有 Agent质检 发现的问题可流入 Agent自动优化的质检回归测试；
 // AI巡检（sy 私有化规则版话术）的问题是规则版口径，不进入本流程。
 route('POST', /^\/api\/ao\/regressions$/, async (m, body) => {

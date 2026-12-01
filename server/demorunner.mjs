@@ -215,23 +215,28 @@ const TEN_SEG_PROMPT = `你是百应星球 VoiceAgent 对话流提示词专家�
 
 async function generatePrompt(material, log) {
   log('调用大模型按 10 段结构生成提示词…');
-  // 网关 60s 硬切对策（同 xsrunner）：关思考，否则首字延迟必 504
+  // 网关 60s 硬切对策（同 xsrunner）：关思考；输出可能混思考文本，用 parseJSONLoose 抠 JSON
   const NOTHINK = { chat_template_kwargs: { enable_thinking: false } };
   const seg1 = await chat([
     { role: 'system', content: TEN_SEG_PROMPT },
-    { role: 'user', content: `客户资料：\n\n${material}\n\n本次只输出 JSON 的 opening、hangupWord 两个字段和 prompt 的前五段（# 角色与语气 / # 铁律 / # 外呼背景 / # 通话目标与判断 / # 业务流程），prompt 字段到此为止即可。整体仍是合法 JSON。` },
-  ], { maxTokens: 3800, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
-  const j1 = JSON.parse((seg1.text.match(/\{[\s\S]*\}/) || [])[0]);
-  if (!j1.opening || !j1.prompt) throw new Error('LLM 第一段输出不完整');
+    { role: 'user', content: `客户资料：\n\n${material}\n\n本次只输出 JSON 的 opening、hangupWord 两个字段和 prompt 的前五段（# 角色与语气 / # 铁律 / # 外呼背景 / # 通话目标与判断 / # 业务流程），prompt 字段到此为止即可。整体仍是合法 JSON，直接以 { 开头。` },
+  ], { maxTokens: 5000, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
+  const j1 = parseJSONLoose(seg1.text);
+  if (!j1?.opening || !j1?.prompt) {
+    log(`第一段解析失败样本（前240字）：${seg1.text.slice(0, 240).replace(/\s+/g, ' ')}`);
+    throw new Error('LLM 第一段输出无法解析出 JSON（opening/prompt 缺失）');
+  }
   log(`前半生成完成（${j1.prompt.length} 字），生成后半…`);
 
   const seg2 = await chat([
-    { role: 'system', content: '你是百应星球 VoiceAgent 对话流提示词专家。根据给定提示词前半，续写后五段。' },
-    { role: 'user', content: `提示词前半：\n${j1.prompt}\n\n客户资料：\n\n${material.slice(0, 8000)}\n\n只输出后五段全文（# 中途切换类型 / # 开场 / # 特殊情况 / # 收尾与挂机 / # 输出规则），以 "# 中途切换类型" 开头，不要 JSON，不要解释。` },
-  ], { maxTokens: 3000, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
+    { role: 'system', content: '你是百应星球 VoiceAgent 对话流提示词专家。根据给定提示词前半，续写后五段。直接输出正文，不要 JSON、不要解释、不要英文。' },
+    { role: 'user', content: `提示词前半：\n${j1.prompt}\n\n客户资料要点：\n\n${material.slice(0, 3500)}\n\n只输出后五段全文（# 中途切换类型 / # 开场 / # 特殊情况 / # 收尾与挂机 / # 输出规则），以 "# 中途切换类型" 开头。` },
+  ], { maxTokens: 4000, temperature: 0.3, timeoutMs: 115000, retries: 3, extra: NOTHINK });
   let part2 = seg2.text.trim();
   const idx = part2.indexOf('# 中途切换类型');
   if (idx > 0) part2 = part2.slice(idx);
+  // 去除可能的英文思考开头
+  part2 = part2.replace(/^[\\s\\S]*?(?=# 中途切换类型)/, '');
   log(`后半生成完成（${part2.length} 字）`);
 
   const prompt = `${j1.prompt}\n\n${part2}`;

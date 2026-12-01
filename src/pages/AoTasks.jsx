@@ -2,7 +2,7 @@ import { apiFetch, appPath } from '../platform.js'
 // AoTasks.jsx —— Agent自动优化 · 任务库（列表+详情） 与 质检回归测试（清单）
 import React, { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { Bot, ChevronLeft, Loader2, RefreshCw, CheckCircle2, XCircle, AlertTriangle, FlaskConical, RotateCcw, FileSearch } from 'lucide-react'
+import { Bot, ChevronLeft, Loader2, RefreshCw, CheckCircle2, XCircle, AlertTriangle, FlaskConical, RotateCcw, FileSearch, Upload, FileText, FileCheck } from 'lucide-react'
 import { fmtTime } from '../time.js'
 import SearchBox, { useSearch } from '../components/SearchBox.jsx'
 
@@ -15,9 +15,79 @@ const REG_BADGE = {
   running: ['bg-blue-50 text-blue-700', '跑测中'],
   pending: ['bg-slate-100 text-slate-500', '排队'],
 }
-function RegBadge({ status }) {
+const RegBadge = ({ status }) => {
   const [cls, label] = REG_BADGE[status] || REG_BADGE.pending
   return <span className={`badge ${cls}`}>{label}</span>
+}
+
+// 优化报告区：平台自动生成 + 手工上传 + 下载/删除
+function AoReports({ taskId, done }) {
+  const [rows, setRows] = useState([])
+  const [busy, setBusy] = useState('')
+  const load = async () => { try { const r = await apiFetch(`/api/ao/tasks/${taskId}/reports`); setRows((await r.json()).rows || []) } catch { } }
+  useEffect(() => { load() }, [taskId])
+  const upload = async e => {
+    const f = e.target.files?.[0]
+    if (!f) return
+    setBusy('upload')
+    const fd = new FormData(); fd.append('file', f)
+    try {
+      const r = await apiFetch(`/api/ao/tasks/${taskId}/reports`, { method: 'POST', body: fd })
+      if (!r.ok) throw new Error((await r.json()).error || '上传失败')
+      await load()
+    } catch (err) { alert(String(err.message || err)) } finally { setBusy(''); e.target.value = '' }
+  }
+  const gen = async () => {
+    setBusy('gen')
+    try {
+      const r = await apiFetch(`/api/ao/tasks/${taskId}/reports/generate`, { method: 'POST' })
+      if (!r.ok) throw new Error((await r.json()).error || '生成失败')
+      await load()
+    } catch (err) { alert(String(err.message || err)) } finally { setBusy('') }
+  }
+  const del = async id => {
+    if (!confirm('删除该报告？')) return
+    await apiFetch(`/api/ao/tasks/${taskId}/reports/${id}`, { method: 'DELETE' })
+    load()
+  }
+  return (
+    <div className="card p-4 space-y-2">
+      <div className="flex items-center justify-between">
+        <div className="font-medium text-sm">优化报告 <span className="text-xs text-slate-400">任务完成后平台自动生成标准报告，也可上传线下报告</span></div>
+        <div className="flex items-center gap-2">
+          <label className="btn-primary text-xs cursor-pointer inline-flex items-center gap-1">
+            {busy === 'upload' ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />} 上传报告
+            <input type="file" className="hidden" accept=".docx,.doc,.pdf,.xlsx,.xls,.csv,.md,.txt,.html" onChange={upload} disabled={busy === 'upload'} />
+          </label>
+          {done && (
+            <button onClick={gen} disabled={busy === 'gen'} className="text-xs px-2.5 py-1.5 rounded-lg border border-border hover:bg-secondary inline-flex items-center gap-1">
+              {busy === 'gen' ? <Loader2 size={12} className="animate-spin" /> : <FileCheck size={12} />} 生成平台报告
+            </button>
+          )}
+        </div>
+      </div>
+      {rows.length === 0 ? <div className="text-xs text-slate-400 py-2">暂无报告{done ? '，点「生成平台报告」或上传线下报告' : '，任务完成后自动生成'}</div> : (
+        <div className="divide-y">
+          {rows.map(r => (
+            <div key={r.id} className="py-2 flex items-center justify-between gap-3 text-sm">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <FileText size={14} className="text-slate-400 shrink-0" />
+                  <span className="truncate">{r.name}</span>
+                  {r.source === 'auto' ? <span className="badge bg-blue-50 text-blue-700 shrink-0">平台生成</span> : <span className="badge bg-slate-100 text-slate-500 shrink-0">手工上传</span>}
+                </div>
+                <div className="text-xs text-slate-400 mt-0.5">{r.note || ''} · {fmtTime(r.uploaded_at, true)} · {(r.size / 1024).toFixed(1)}KB</div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a href={appPath(`/api/ao/tasks/${taskId}/reports/${r.id}/download`)} className="text-xs px-2 py-1 rounded border border-border hover:bg-secondary">下载</a>
+                <button onClick={() => del(r.id)} className="text-xs px-2 py-1 rounded border border-destructive/30 text-destructive hover:bg-destructive-weak">删除</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 // ============ 任务库 ============
@@ -110,6 +180,7 @@ export function AoTaskDetail() {
               <div key={k} className="card p-4"><div className="text-xs text-slate-400">{k}</div><div className={`text-xl font-bold mt-1 mono ${k === 'PASS' ? 'text-emerald-600' : k === 'FAIL' ? 'text-red-600' : ''}`}>{v}</div></div>
             ))}
           </div>
+          <AoReports taskId={t.id} done={t.status === 'done'} />
           <div className="card p-4 space-y-2">
             <div className="font-medium text-sm">逐案审核结果</div>
             <div className="divide-y max-h-96 overflow-auto">
