@@ -124,12 +124,33 @@ function Shell({ children }) {
   useEffect(() => {
     apiFetch('/api/auth/me').then(r => r.ok && r.json()).then(setUser).catch(() => {})
   }, [])
-  // 分组折叠：默认全部展开；点击标题切换
+  // 折叠状态：一级（模块）+ 二级（子模块，键为 `模块/子模块`）都默认展开
   const [openSet, setOpenSet] = useState(() => {
     const init = {}
-    for (const g of navGroups) init[g.label] = true
+    for (const g of navGroups) {
+      init[g.label] = true
+      for (const sub of g.children || []) init[`${g.label}/${sub.label}`] = true
+    }
     return init
   })
+  // 当前路由命中的子模块自动展开（折叠后跳转/刷新仍能看到所在位置）
+  useEffect(() => {
+    const active = []
+    for (const g of navGroups) {
+      for (const sub of g.children || []) {
+        if (sub.items.some(n => location.pathname === n.to || (!n.end && location.pathname.startsWith(n.to + '/')))) {
+          active.push(`${g.label}/${sub.label}`)
+        }
+      }
+    }
+    if (!active.length) return
+    setOpenSet(prev => {
+      const next = { ...prev }
+      let changed = false
+      for (const k of active) if (!next[k]) { next[k] = true; changed = true }
+      return changed ? next : prev
+    })
+  }, [location.pathname])
   const toggle = label => setOpenSet(prev => ({ ...prev, [label]: !prev[label] }))
 
   return (
@@ -158,27 +179,33 @@ function Shell({ children }) {
                 <div className="mt-1 ml-[14px] space-y-2.5 border-l border-sidebar-border pl-1.5">
                   {(g.children || []).map(sub => (
                     <div key={sub.label}>
-                      <div className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-muted-foreground">
+                      {/* 二级子模块标题：点击折叠/展开 */}
+                      <button onClick={() => toggle(`${g.label}/${sub.label}`)}
+                        className="group w-full flex items-center gap-1.5 px-2.5 py-1 text-left text-[11px] font-semibold text-muted-foreground hover:text-foreground transition">
                         {sub.icon && <sub.icon size={11} className="shrink-0" />}
-                        <span className="truncate">{sub.label}</span>
-                      </div>
-                      <div className="mt-0.5 space-y-px">
-                        {sub.items.map(n => (
-                          <NavLink key={n.to} to={n.to} end={n.end}
-                            className={({ isActive }) => `relative flex items-center gap-2 rounded-lg px-2.5 py-[5px] text-[12.5px] transition
-                              ${isActive
-                                ? 'bg-sidebar-accent text-sidebar-accent-foreground font-medium'
-                                : 'text-muted-foreground hover:bg-secondary hover:text-foreground'}`}>
-                            {({ isActive }) => (
-                              <>
-                                {isActive && <span className="absolute -left-[7px] top-1/2 -translate-y-1/2 h-3.5 w-[2px] rounded-full bg-primary" />}
-                                <n.icon size={12.5} className="shrink-0" />
-                                <span className="truncate">{n.label}</span>
-                              </>
-                            )}
-                          </NavLink>
-                        ))}
-                      </div>
+                        <span className="flex-1 truncate">{sub.label}</span>
+                        <ChevronDown size={11}
+                          className={`shrink-0 opacity-60 transition-transform duration-200 ${openSet[`${g.label}/${sub.label}`] ? '' : '-rotate-90'}`} />
+                      </button>
+                      {openSet[`${g.label}/${sub.label}`] && (
+                        <div className="mt-0.5 space-y-px">
+                          {sub.items.map(n => (
+                            <NavLink key={n.to} to={n.to} end={n.end}
+                              className={({ isActive }) => `relative flex items-center gap-2 rounded-lg px-2.5 py-[5px] text-[12.5px] transition
+                                ${isActive
+                                  ? 'bg-sidebar-accent text-sidebar-accent-foreground font-medium'
+                                  : 'text-muted-foreground hover:bg-secondary hover:text-foreground'}`}>
+                              {({ isActive }) => (
+                                <>
+                                  {isActive && <span className="absolute -left-[7px] top-1/2 -translate-y-1/2 h-3.5 w-[2px] rounded-full bg-primary" />}
+                                  <n.icon size={12.5} className="shrink-0" />
+                                  <span className="truncate">{n.label}</span>
+                                </>
+                              )}
+                            </NavLink>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
