@@ -2,7 +2,7 @@ import { apiFetch, appPath } from './platform.js'
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Routes, Route, NavLink, Navigate, useLocation } from 'react-router-dom'
-import { LayoutDashboard, KeyRound, MessageSquarePlus, Library, Layers, Inbox, FolderOpen, Package, Upload, FileCheck, ClipboardList, FileBarChart2, ChevronDown, ScanSearch, SlidersHorizontal, Sparkles, ListChecks, ShieldCheck, FileText, Bot, FilePlus2, FlaskConical } from 'lucide-react'
+import { LayoutDashboard, KeyRound, MessageSquarePlus, Library, Layers, Inbox, FolderOpen, Package, Upload, FileCheck, ClipboardList, FileBarChart2, ChevronDown, ScanSearch, SlidersHorizontal, Sparkles, ListChecks, ShieldCheck, FileText, Bot, FilePlus2, FlaskConical , GitBranch, BookOpen } from 'lucide-react'
 import AoNew from './pages/AoNew.jsx'
 import AoTasks, { AoTaskDetail, AoRegression } from './pages/AoTasks.jsx'
 import PlanetQr from './pages/PlanetQr.jsx'
@@ -26,6 +26,7 @@ import XsNew from './pages/XsNew.jsx'
 import XsTasks, { XsTaskDetail } from './pages/XsTasks.jsx'
 import DemoNew from './pages/DemoNew.jsx'
 import DemoTasks, { DemoTaskDetail } from './pages/DemoTasks.jsx'
+import { LtSubmitForm, LtTasksList } from './pages/Leitu.jsx'
 import './index.css'
 
 // 导航：四个一级模块（AI生产 / AI测试 / AI巡检 / AI质检），模块内挂子模块与页面
@@ -60,6 +61,14 @@ const navGroups = [
         items: [
           { to: '/demo/new', label: '任务提交', icon: FilePlus2, end: true },
           { to: '/demo/tasks', label: '任务库', icon: Library },
+        ],
+      },
+      {
+        label: '垒土创建',
+        icon: GitBranch,
+        items: [
+          { to: '/lt/branch', label: '创建垒土分支', icon: GitBranch, end: true },
+          { to: '/lt/question', label: '创建垒土知识库', icon: BookOpen, end: true },
         ],
       },
     ],
@@ -247,6 +256,33 @@ function Shell({ children }) {
   )
 }
 
+// 垒土创建：分支 / 知识库（三级页面）
+function LtBranchPage() {
+  return (
+    <div className="p-6">
+      <div className="mb-5">
+        <h1 className="text-lg font-semibold flex items-center gap-2"><GitBranch size={18} />创建垒土分支</h1>
+        <p className="text-xs text-muted-foreground mt-0.5">绑定垒土场景，自动建全局正则分支并走完审核闭环（leitu-branch-question 技能）</p>
+      </div>
+      <LtSubmitForm kind="branch" title="分支" namePh="例：临平街道" />
+      <div className="mt-10"><LtTasksList kind="branch" title="已创建的分支及其审核/导入状态" icon={GitBranch} /></div>
+    </div>
+  )
+}
+
+function LtQuestionPage() {
+  return (
+    <div className="p-6">
+      <div className="mb-5">
+        <h1 className="text-lg font-semibold flex items-center gap-2"><BookOpen size={18} />创建垒土知识库</h1>
+        <p className="text-xs text-muted-foreground mt-0.5">绑定垒土场景，自动建全局正则问题库条目并走完审核闭环（leitu-branch-question 技能）</p>
+      </div>
+      <LtSubmitForm kind="question" title="知识库" namePh="例：低保补贴发放时间" />
+      <div className="mt-10"><LtTasksList kind="question" title="已创建的知识库条目及其审核/导入状态" icon={BookOpen} /></div>
+    </div>
+  )
+}
+
 createRoot(document.getElementById('root')).render(
   <BrowserRouter basename={import.meta.env.BASE_URL}>
     <Shell>
@@ -276,6 +312,8 @@ createRoot(document.getElementById('root')).render(
         <Route path="/demo/new" element={<DemoNew />} />
         <Route path="/demo/tasks" element={<DemoTasks />} />
         <Route path="/demo/tasks/:id" element={<DemoTaskDetail />} />
+        <Route path="/lt/branch" element={<LtBranchPage />} />
+        <Route path="/lt/question" element={<LtQuestionPage />} />
         <Route path="/ao/new" element={<AoNew />} />
         <Route path="/ao/tasks" element={<AoTasks />} />
         <Route path="/ao/tasks/:id" element={<AoTaskDetail />} />

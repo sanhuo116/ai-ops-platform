@@ -438,6 +438,57 @@ route('GET', /^\/api\/kw\/batches\/([\w-]+)\/export$/, (m, _b, _q, _req, _header
   }
 });
 
+// ============ 垒土创建（AI生产 › 垒土创建） ============
+import { createLtTask, getLtTask, updateLtTask, listLtTasks } from './store.mjs';
+import { enqueueLt, ltRunnerBusy, LT_DIR } from './ltrunner.mjs';
+
+const ltId = () => `lt${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+// 创建垒土分支 / 创建垒土知识库（kind: branch | question）
+route('POST', /^\/api\/lt\/tasks$/, (m, body) => {
+  const kind = body.kind === 'branch' ? 'branch' : 'question';
+  const name = String(body.name || '').trim();
+  const sceneId = Number(body.sceneId || 659);
+  const question = String(body.question || '').trim();
+  const regex = String(body.regex || '').trim();
+  if (!name || name.length > 100) return bad(kind === 'branch' ? '请输入分支名称（1~100 字）' : '请输入知识库名称（1~100 字）');
+  if (!sceneId || sceneId < 1) return bad('请输入要绑定的垒土场景 id');
+  if (!regex && !question) return bad('请填写「正则」或「用户问句」至少一项（问句用于自动生成正则）');
+  const id = ltId();
+  createLtTask(id, { kind, name, sceneId, question, regex, remark: String(body.remark || '') });
+  setTimeout(() => enqueueLt(getLtTask, updateLtTask, id).catch(e => console.error('[lt]', e)), 30);
+  return ok({ id }, 201);
+});
+
+// 任务库（可按 kind 过滤）
+route('GET', /^\/api\/lt\/tasks$/, (m, _b, q) => {
+  const rows = listLtTasks({ kind: q.get('kind') || null, limit: Number(q.get('limit') || 200) });
+  return ok({ rows: rows.map(r => ({ ...r, runnerBusy: ltRunnerBusy() })) });
+});
+
+// 任务详情
+route('GET', /^\/api\/lt\/tasks\/([\w-]+)$/, m => {
+  const t = getLtTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  return ok(t);
+});
+
+// 删除任务
+route('DELETE', /^\/api\/lt\/tasks\/([\w-]+)$/, m => {
+  db.prepare('DELETE FROM lt_tasks WHERE id=?').run(m[1]);
+  return ok({ deleted: m[1] });
+});
+
+// 重跑（同参数重新执行）
+route('POST', /^\/api\/lt\/tasks\/([\w-]+)\/rerun$/, m => {
+  const t = getLtTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  if (ltRunnerBusy()) return bad('执行器忙：请稍后再试');
+  updateLtTask(m[1], { status: 'queued', error: '' });
+  setTimeout(() => enqueueLt(getLtTask, updateLtTask, m[1]).catch(e => console.error('[lt rerun]', e)), 30);
+  return ok({ rerun: m[1] });
+});
+
 // ============ 巡检报告中心（政企部AI运营中心迁移） ============
 import { createRequest, updateRequest, getRequest, listRequests, countByStatus } from './xjstore.mjs';
 import { runRequest, retryRequest, ensureDirs as ensureXjDirs, XJ_DATA_DIR, TEMPLATE_EXEC } from './xjrunner.mjs';

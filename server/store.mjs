@@ -349,3 +349,54 @@ export function getSyTask(id) {
 export function listSyTasks({ limit = 100, offset = 0 } = {}) {
   return db.prepare('SELECT * FROM sy_tasks ORDER BY created_at DESC LIMIT ? OFFSET ?').all(limit, offset);
 }
+
+// —— 垒土创建（分支/知识库）任务 ——
+db.exec(`
+CREATE TABLE IF NOT EXISTS lt_tasks (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,                        -- branch | question
+  name TEXT NOT NULL,                        -- 分支名称 / 知识库标准问题名
+  scene_id INTEGER NOT NULL DEFAULT 659,     -- 绑定的垒土场景 id
+  question TEXT,                             -- 可选：用于自动生成正则的用户问句
+  regex TEXT,                                -- 可选：用户直接提供的正则
+  remark TEXT,
+  status TEXT NOT NULL DEFAULT 'queued',     -- queued|running|done|failed
+  result TEXT,                               -- JSON: created/audited/imported/regex...
+  error TEXT,
+  created_at TEXT,
+  updated_at TEXT
+);
+`);
+
+export function createLtTask(id, { kind, name, sceneId, question, regex, remark }) {
+  db.prepare(`INSERT INTO lt_tasks (id,kind,name,scene_id,question,regex,remark,status,created_at,updated_at)
+              VALUES (?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, kind, name, sceneId, question ?? null, regex ?? null, remark ?? null, 'queued', now(), now());
+}
+
+export function updateLtTask(id, fields) {
+  const cur = getLtTask(id);
+  if (!cur) return;
+  const merged = { ...cur, ...fields, updated_at: now() };
+  // result 可能是对象：统一序列化（better-sqlite3 只接受原始类型）
+  const result = merged.result == null ? null
+    : (typeof merged.result === 'string' ? merged.result : JSON.stringify(merged.result));
+  db.prepare('UPDATE lt_tasks SET status=?,result=?,error=?,updated_at=? WHERE id=?')
+    .run(String(merged.status || 'queued'), result, String(merged.error ?? ''), merged.updated_at, id);
+}
+
+export function getLtTask(id) {
+  const r = db.prepare('SELECT * FROM lt_tasks WHERE id=?').get(id);
+  if (r && r.result) { try { r.result = JSON.parse(r.result); } catch { } }
+  return r;
+}
+
+export function listLtTasks({ kind = null, limit = 200, offset = 0 } = {}) {
+  const rows = kind
+    ? db.prepare('SELECT * FROM lt_tasks WHERE kind=? ORDER BY created_at DESC LIMIT ? OFFSET ?').all(kind, limit, offset)
+    : db.prepare('SELECT * FROM lt_tasks ORDER BY created_at DESC LIMIT ? OFFSET ?').all(limit, offset);
+  for (const r of rows) {
+    if (r.result) { try { r.result = JSON.parse(r.result); } catch { } }
+  }
+  return rows;
+}
