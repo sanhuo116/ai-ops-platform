@@ -82,7 +82,9 @@ export default function ZjTasks() {
                   {result.notify && (
                     <span className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs ${result.notify.skipped ? 'bg-secondary text-muted-foreground' : result.notify.ok ? 'bg-success-weak text-success-strong' : 'bg-warning-weak text-warning-strong'}`}>
                       <Send size={12} />
-                      {result.notify.skipped ? '推送已关闭' : result.notify.ok ? `飞书已推送 ${result.notify.sent} 天` : `推送失败 ${result.notify.fails?.length || 0} 天`}
+                      {result.notify.skipped ? '推送已关闭'
+                        : result.notify.ok ? `已拉群推送 ${result.notify.sent} 天${result.notify.groupCreated ? '（新建群）' : ''}`
+                        : `推送失败 ${result.notify.fails?.length || 0} 天`}
                     </span>
                   )}
                 </div>
@@ -272,7 +274,9 @@ export function ZjTaskDetail() {
 
       {result?.notify && (
         <div className="text-xs text-muted-foreground">
-          飞书推送：{result.notify.skipped ? '已关闭' : result.notify.ok ? `已推送 ${result.notify.sent} 天报告至飞书群` : `推送失败（${result.notify.fails?.join('、')}）`}
+          飞书推送：{result.notify.skipped ? '已关闭'
+            : result.notify.ok ? `已推送 ${result.notify.sent} 天报告至「${result.notify.groupName || '质检结果群'}」${result.notify.chatId ? `（${result.notify.chatId}）` : ''}`
+            : `推送失败（${result.notify.fails?.join('、')}）`}
         </div>
       )}
     </div>

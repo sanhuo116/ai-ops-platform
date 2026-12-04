@@ -86,7 +86,7 @@ function sendMarkdown(md, chatId, retries = 3) {
     const body = chunks.length > 1 ? `（${i + 1}/${chunks.length}）\n${chunks[i]}` : chunks[i];
     let sent = false;
     for (let a = 1; a <= retries; a++) {
-      const r = _run(['im', '+messages-send', '--chat-id', cid, '--markdown', body]);
+      const r = _run(['im', '+messages-send', '--chat-id', cid, '--markdown', body, '--as', 'bot']);
       if (r.ok) { sent = true; break; }
       log(`markdown 发送失败（第 ${a} 次）：${(r.out || '').slice(0, 200)}`);
     }
@@ -100,7 +100,7 @@ function sendFile(filePath, chatId, retries = 3) {
   if (!cid || !fs.existsSync(filePath)) return false;
   // lark-cli --file 拒绝绝对路径：cd 到文件所在目录只传文件名
   for (let a = 1; a <= retries; a++) {
-    const r = _run(['im', '+messages-send', '--chat-id', cid, '--file', path.basename(filePath)],
+    const r = _run(['im', '+messages-send', '--chat-id', cid, '--file', path.basename(filePath), '--as', 'bot'],
       { cwd: path.dirname(filePath) });
     if (r.ok) return true;
     log(`文件发送失败（第 ${a} 次）：${(r.out || '').slice(0, 200)}`);
@@ -160,4 +160,73 @@ export async function pushZjTaskReport(task, dayFiles) {
     log(`推送 ${day}：附件${fileOk ? '✓' : '✗'} 摘要${mdOk ? '✓' : '✗'}`);
   }
   return { ok: fails.length === 0, sent, fails };
+}
+
+// ---------------- 拉群推送（质检任务结果群） ----------------
+// 群成员：三火（平台负责人）+ 三火的飞书cli（bot，发消息主体）+ 任务提交人
+// 群名：质检结果-{bot名}-{yyyymmdd}；同一任务复用已建群（chat_id 存任务 result.notifyGroup）
+
+// 三火固定成员（lark-cli 当前授权用户）
+const OWNER_OPEN_ID = 'ou_b2854c04f3ebf73a70e3ac0128a3fdb4';
+const CLI_BOT_APP_ID = 'cli_aa92486c9cfb9bb4';
+
+// 提交人姓名/账号 → 飞书 open_id（已知映射；本地模式默认三火）
+const USER_DIR = {
+  '三火': 'ou_b2854c04f3ebf73a70e3ac0128a3fdb4',
+  '本地模式': 'ou_b2854c04f3ebf73a70e3ac0128a3fdb4',
+};
+
+export function resolveSubmitterOpenId(submitter) {
+  const s = String(submitter || '').trim();
+  if (USER_DIR[s]) return USER_DIR[s];
+  // 直接传 open_id
+  if (/^ou_[0-9a-f]{32}$/.test(s)) return s;
+  return null;
+}
+
+// 建「质检结果」群；已有 chatId 则复用。返回 {chatId, created, error}
+export async function ensureZjResultGroup({ taskName, botLabel, submitter }) {
+  const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const groupName = `质检结果-${botLabel}-${date}`.slice(0, 60);
+  // 复用：查同名群（user 身份可见的群）
+  if (taskName) {
+    const found = _run(['im', '+chat-search', '--query', groupName, '--as', 'user']);
+    const m = (found.out || '').match(/oc_[0-9a-f]{32}/);
+    if (found.ok && m) return { chatId: m[0], created: false, groupName };
+  }
+  const submitterOid = resolveSubmitterOpenId(submitter);
+  const args = ['im', '+chat-create',
+    '--as', 'user',
+    '--name', groupName,
+    '--description', `Agent质检任务「${taskName || ''}」结果推送群`.slice(0, 100),
+    '--users', [OWNER_OPEN_ID, submitterOid].filter(Boolean).join(','),
+    '--bots', CLI_BOT_APP_ID,
+  ];
+  const r = _run(args);
+  const m = (r.out || '').match(/oc_[0-9a-f]{32}/);
+  if (r.ok && m) {
+    log(`已建群 ${groupName}：${m[0]}（成员：三火 + cli bot${submitterOid && submitterOid !== OWNER_OPEN_ID ? ' + 提交人' : ''}）`);
+    return { chatId: m[0], created: true, groupName };
+  }
+  log(`建群失败：${(r.out || '').slice(0, 300)}`);
+  return { chatId: null, created: false, groupName, error: (r.out || '').slice(-300) };
+}
+
+// 任务结果推送：建/复用群 → 群里发 Word 附件 + 摘要（替代旧固定群推送）
+export async function pushZjTaskReportToGroup(task, dayFiles, { submitter } = {}) {
+  const botLabel = task.bot_name ? `${task.bot_name}（bot ${task.bot_id}）` : `bot ${task.bot_id}`;
+  const g = await ensureZjResultGroup({ taskName: task.name || task.id, botLabel, submitter: submitter ?? task.submitter });
+  if (!g.chatId) return { ok: false, reason: 'group-create-failed', detail: g.error, groupName: g.groupName };
+  const days = Object.keys(dayFiles).sort();
+  let sent = 0;
+  const fails = [];
+  for (const day of days) {
+    const { file, dayData } = dayFiles[day];
+    const fileOk = sendFile(file, g.chatId);
+    const mdOk = sendMarkdown(renderDaySummary(day, dayData, botLabel), g.chatId);
+    if (fileOk && mdOk) sent++;
+    else fails.push(day);
+    log(`推送 ${day} → 群 ${g.chatId}：附件${fileOk ? '✓' : '✗'} 摘要${mdOk ? '✓' : '✗'}`);
+  }
+  return { ok: fails.length === 0, sent, fails, chatId: g.chatId, groupName: g.groupName, groupCreated: g.created };
 }

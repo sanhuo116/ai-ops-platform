@@ -120,6 +120,7 @@ export async function authorize(req, res, url, verify = verifyGovaide) {
   if (req.method === 'GET' && /^\/aiops\/(?:assets\/[\w.-]+\.(?:js|css)|favicon(?:-\d+\.png|\.svg))$/.test(p)) return true;
   // 本地免登录：不校验会话，直接放行（页面与 API）
   if (NO_AUTH) {
+    req.user = { name: '本地模式' };
     if (p === BASE + '/api/auth/me' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       return res.end(JSON.stringify({ name: '本地模式' }));
@@ -141,5 +142,6 @@ export async function authorize(req, res, url, verify = verifyGovaide) {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify(user));
   }
+  req.user = user;   // 供业务路由取提交人（如质检拉群）
   return true;
 }

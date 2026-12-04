@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { updateZjTask, getZjTask } from './zjstore.mjs';
 import { buildScenario, runZjInspect, collectIssues } from './zjengine.mjs';
-import { pushZjTaskReport, loadZjConfig } from './zjnotify.mjs';
+import { pushZjTaskReportToGroup, loadZjConfig } from './zjnotify.mjs';
 import { exportBotBundle } from './sybundle.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -266,9 +266,10 @@ async function stageNotify(taskId, task, deliver, io) {
     log5(io, taskId, 'notify: 配置关闭推送，跳过');
     return { skipped: true };
   }
-  const r = await pushZjTaskReport(task, deliver.days);
-  log5(io, taskId, `notify: 推送 ${r.sent}/${Object.keys(deliver.days).length} 天${r.fails.length ? `，失败 ${r.fails.join(',')}` : ''}`);
-  return r;
+  // 拉群推送：三火 + 三火的飞书cli + 任务提交人 → 群内发 Word 报告 + 摘要
+  const r = await pushZjTaskReportToGroup(task, deliver.days, { submitter: task.submitter });
+  log5(io, taskId, `notify: 拉群推送 ${r.sent}/${Object.keys(deliver.days).length} 天${r.fails.length ? `，失败 ${r.fails.join(',')}` : ''}${r.chatId ? `，群 ${r.groupName}` : ''}`);
+  return { ...r, groupName: r.groupName, chatId: r.chatId, groupCreated: r.groupCreated };
 }
 
 // ---------------- 主流程 ----------------
@@ -295,7 +296,7 @@ export async function runZjTask(taskId, task, io) {
       days: Object.fromEntries(Object.entries(deliver.days).map(([d, v]) =>
         [d, { file: path.basename(v.file), summary: v.dayData.summary }])),
       issues: deliver.issues,
-      notify: { ok: notify.ok ?? false, sent: notify.sent ?? 0, fails: notify.fails ?? [], skipped: !!notify.skipped },
+      notify: { ok: notify.ok ?? false, sent: notify.sent ?? 0, fails: notify.fails ?? [], skipped: !!notify.skipped, chatId: notify.chatId, groupName: notify.groupName, groupCreated: !!notify.groupCreated },
       durationMs: Date.now() - t0,
     };
     updateZjTask(taskId, {

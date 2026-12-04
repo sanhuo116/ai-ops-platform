@@ -17,18 +17,19 @@ db.exec(`CREATE TABLE IF NOT EXISTS zj_tasks (
   created_at TEXT,
   updated_at TEXT
 )`);
+try { db.exec("ALTER TABLE zj_tasks ADD COLUMN submitter TEXT DEFAULT ''"); } catch { }
 
 const stmts = {
-  insert: db.prepare(`INSERT INTO zj_tasks (id,bot_id,status,stage,stage_detail,progress,params,created_at,updated_at)
-                      VALUES (?,?, 'queued','pending','排队中',0,?,?,?)`),
+  insert: db.prepare(`INSERT INTO zj_tasks (id,bot_id,status,stage,stage_detail,progress,params,submitter,created_at,updated_at)
+                      VALUES (?,?, 'queued','pending','排队中',0,?,?,?,?)`),
   update: db.prepare(`UPDATE zj_tasks SET bot_name=?,tenant_name=?,status=?,stage=?,stage_detail=?,progress=?,call_count=?,result=?,error=?,updated_at=?
                       WHERE id=?`),
   get: db.prepare('SELECT * FROM zj_tasks WHERE id=?'),
   list: db.prepare('SELECT * FROM zj_tasks ORDER BY created_at DESC LIMIT ? OFFSET ?'),
 };
 
-export function createZjTask(id, botId, params) {
-  stmts.insert.run(id, String(botId), JSON.stringify(params || {}), now(), now());
+export function createZjTask(id, botId, params, submitter = '') {
+  stmts.insert.run(id, String(botId), JSON.stringify(params || {}), String(submitter || ''), now(), now());
 }
 
 export function updateZjTask(id, fields) {

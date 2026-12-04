@@ -814,7 +814,7 @@ route('POST', /^\/api\/zj\/tasks$/, async (m, body) => {
     params.companyId = String(body.companyId).trim();
   }
   const id = `z${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  createZjTask(id, botId, params);
+  createZjTask(id, botId, params, req.user?.name || '');
   fs.mkdirSync(zjTaskDir(id), { recursive: true });
   zjEnqueue(id);
   return ok({ id }, 201);
