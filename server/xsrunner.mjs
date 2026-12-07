@@ -250,7 +250,7 @@ export async function runXsTask(taskId, task, { log = console.log } = {}) {
     }
 
     // ③b 缺口补跑轮：未达标条目按单条重试（最多 2 轮，应对网关坏窗口期）
-    for (let round = 1; round <= 2; round++) {
+    for (let round = 1; round <= 3; round++) {
       const shortfall = all.filter(it => it.sims.length < it.need);
       if (!shortfall.length) break;
       updateXsTask(taskId, { stage_detail: `缺口补跑轮 ${round}（${shortfall.length} 条未达标）`, progress: Math.min(86, 70 + round * 8) });
@@ -287,6 +287,8 @@ export async function runXsTask(taskId, task, { log = console.log } = {}) {
       botId: task.bot_id,
     };
     const fullPass = stat.gotTotal === stat.needTotal && stat.blacklistHit === 0;
+    // 产出率 < 60% 视为不达标（仍交付已产出部分，但状态标 failed 便于重跑补齐）
+    const shortPass = stat.gotTotal < Math.ceil(stat.needTotal * 0.6);
 
     // ⑤ 三件套
     updateXsTask(taskId, { stage: 'deliver', stage_detail: '生成交付物…', progress: 94 });
@@ -299,7 +301,10 @@ export async function runXsTask(taskId, task, { log = console.log } = {}) {
     fs.writeFileSync(path.join(dir, 'verify_report.json'), JSON.stringify({ verify, stat, redline: verifyRows.redline }, null, 1));
 
     updateXsTask(taskId, {
-      status: 'done', stage: 'deliver', stage_detail: '完成', progress: 100,
+      status: shortPass ? 'failed' : 'done', stage: 'deliver',
+      stage_detail: shortPass ? `产出不足（${stat.gotTotal}/${stat.needTotal}，网关 504 补跑未达）——可点重跑复用已产出批次补齐` : '完成',
+      progress: 100,
+      error: shortPass ? `产出率过低：${stat.gotTotal}/${stat.needTotal}（网关 504 导致补跑未达标）` : '',
       result: {
         stat, items,
         deliverables: { xlsx: path.basename(xlsx), tpl: path.basename(tpl), txt: path.basename(txt) },
