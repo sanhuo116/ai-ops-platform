@@ -336,10 +336,10 @@ export function updateSyTask(id, fields) {
   const cur = getSyTask(id);
   if (!cur) return;
   const merged = { ...cur, ...fields, updated_at: now() };
-  db.prepare(`UPDATE sy_tasks SET bot_name=?,scene_name=?,status=?,stage=?,stage_detail=?,progress=?,call_count=?,result=?,error=?,updated_at=?
+  db.prepare(`UPDATE sy_tasks SET bot_name=?,scene_name=?,status=?,stage=?,stage_detail=?,progress=?,call_count=?,params=?,result=?,error=?,updated_at=?
               WHERE id=?`)
     .run(merged.bot_name ?? '', merged.scene_name ?? '', merged.status, merged.stage, merged.stage_detail ?? '',
-      merged.progress ?? 0, merged.call_count ?? 0, merged.result ?? null, merged.error ?? '', merged.updated_at, id);
+      merged.progress ?? 0, merged.call_count ?? 0, merged.params ?? '{}', merged.result ?? null, merged.error ?? '', merged.updated_at, id);
 }
 
 export function getSyTask(id) {

@@ -832,6 +832,88 @@ route('GET', /^\/api\/sy\/tasks\/([\w-]+)\/deliverables\/([\w.-]+)$/, (m, _b, _q
   fs.createReadStream(file).pipe(res);
 });
 
+// ============ 正则改动写回（授权操作） ============
+//  · POST /api/sy/tasks/:id/sync {target:'bundle'}：上传话术包任务 → 改写本地 bundle/ → 重打包优化后话术包供下载
+//  · POST /api/sy/tasks/:id/sync-platform：botId 模式任务 → CDP 登录页签 备份→keyword+akd 双字段写→updateTree→回读验证
+import { writeBundle, syncToPlatform } from './sysync.mjs';
+
+const sySyncJobs = new Map();   // taskId → 平台写回任务状态
+
+function sySyncState(t) {
+  try { return JSON.parse(t.params || '{}'); } catch { return {}; }
+}
+
+route('POST', /^\/api\/sy\/tasks\/([\w-]+)\/sync$/, (m, body) => {
+  const t = getSyTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  if (t.status !== 'done') return bad('任务尚未完成，无可写回的采纳改动');
+  if (String(body?.target || '') !== 'bundle') return bad('target 必须是 bundle');
+  const params = sySyncState(t);
+  if (params.bundleSource !== 'upload') return bad('该任务不是话术包上传来源（botId 模式请用「写入平台」）');
+  let out;
+  try { out = writeBundle(m[1], msg => console.log(`[sy-sync ${m[1]}]`, msg)); } catch (e) { return bad(String(e.message || e)); }
+  const okN = out.results.filter(r => r.ok).length;
+  const prev = params.syncState?.bundle;
+  // 本次 0 处（幂等空转）时保留上次成功记录，只在 history 追加
+  const rec = { at: new Date().toISOString(), ok: okN, total: out.results.length, zip: out.zip };
+  params.syncState = {
+    ...(params.syncState || {}),
+    bundle: okN > 0 || !prev ? rec : { ...prev, lastRun: rec },
+    history: [...(params.syncState?.history || []), rec].slice(-10),
+  };
+  updateSyTask(m[1], { params: JSON.stringify(params) });
+  return ok({ target: 'bundle', results: out.results, zip: out.zip, summary: { ok: okN, total: out.results.length } });
+});
+
+route('POST', /^\/api\/sy\/tasks\/([\w-]+)\/sync-platform$/, (m, body) => {
+  const t = getSyTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  if (t.status !== 'done') return bad('任务尚未完成，无可写回的采纳改动');
+  const params = sySyncState(t);
+  if (params.bundleSource === 'upload') return bad('该任务是话术包上传来源，请用「写回话术包」下载优化后的包');
+  if (sySyncJobs.get(m[1])?.status === 'running') return bad('平台写回进行中，请稍后');
+  const dryRun = Boolean(body?.dryRun);
+  sySyncJobs.set(m[1], { status: 'running', results: [], error: '', startedAt: new Date().toISOString() });
+  syncToPlatform(m[1], msg => console.log(`[sy-sync ${m[1]}]`, msg), { dryRun })
+    .then(out => {
+      const okN = out.results.filter(r => r.ok).length;
+      sySyncJobs.set(m[1], { status: 'done', results: out.results, summary: { ok: okN, total: out.results.length }, backupDir: out.backupDir, finishedAt: new Date().toISOString() });
+      try {
+        const p2 = sySyncState(getSyTask(m[1]));
+        const prev2 = p2.syncState?.platform;
+        const rec2 = { at: new Date().toISOString(), ok: okN, total: out.results.length };
+        p2.syncState = {
+          ...(p2.syncState || {}),
+          platform: okN > 0 || !prev2 ? rec2 : { ...prev2, lastRun: rec2 },
+          history: [...(p2.syncState?.history || []), { target: 'platform', ...rec2 }].slice(-10),
+        };
+        updateSyTask(m[1], { params: JSON.stringify(p2) });
+      } catch { }
+    })
+    .catch(e => sySyncJobs.set(m[1], { status: 'failed', error: String(e.message || e), finishedAt: new Date().toISOString() }));
+  return ok({ started: true });
+});
+
+route('GET', /^\/api\/sy\/tasks\/([\w-]+)\/sync-platform$/, m => {
+  const j = sySyncJobs.get(m[1]);
+  if (!j) return notFound('无写回记录（本次服务运行期内未执行过）');
+  return ok(j);
+});
+
+// 优化后话术包下载
+route('GET', /^\/api\/sy\/tasks\/([\w-]+)\/optimized-bundle$/, (m, _b, _q, _req, _headers, res) => {
+  const t = getSyTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  const zipName = sySyncState(t).syncState?.bundle?.zip;
+  const fp = zipName ? path.join(process.cwd(), 'data', 'sy-tasks', m[1], zipName) : '';
+  if (!zipName || !fs.existsSync(fp)) return notFound('优化后话术包尚未生成（请先执行「写回话术包」）');
+  res.writeHead(200, {
+    'Content-Type': 'application/zip',
+    'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(zipName)}`,
+  });
+  fs.createReadStream(fp).pipe(res);
+});
+
 
 
 route('GET', /^\/api\/health$/, () => ok({ ok: true, time: new Date().toISOString() }));

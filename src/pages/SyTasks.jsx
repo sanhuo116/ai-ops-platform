@@ -1,8 +1,8 @@
 import { apiFetch, appPath } from '../platform.js'
 // SyTasks.jsx —— 私有化规则版话术优化 · 执行结果（任务列表 + 详情四件套 + 质检问题回归发起）
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link, useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, RefreshCw, Download, FileSpreadsheet, FileText, Loader2, CheckCircle2, XCircle, Clock } from 'lucide-react'
+import { ArrowLeft, RefreshCw, Download, FileSpreadsheet, FileText, Loader2, CheckCircle2, XCircle, Clock, UploadCloud, PackageCheck, ShieldAlert, Info } from 'lucide-react'
 import { fmtTime } from '../time.js'
 import SearchBox, { useSearch } from '../components/SearchBox.jsx'
 
@@ -188,6 +188,177 @@ export function SyTaskDetail() {
         </div>
       )}
 
+      {/* 正则改动写回（授权操作） */}
+      {t.status === 'done' && result?.keptChanges > 0 && (
+        <SyncCard t={t} result={result} params={(() => { try { return JSON.parse(t.params || '{}'); } catch { return {}; } })()} />
+      )}
+
+    </div>
+  )
+}
+
+// 写回卡片：按任务来源展示对应模式（上传包→写回话术包+下载；botId→写入平台）
+function SyncCard({ t, result, params }) {
+  const isUpload = params?.bundleSource === 'upload'
+  const syncState = params?.syncState || {}
+  const [busy, setBusy] = useState('')
+  const [msg, setMsg] = useState('')
+  const [plat, setPlat] = useState(null)     // 平台写回结果
+  const [bund, setBund] = useState(null)     // 包写回结果
+  const [confirming, setConfirming] = useState('')   // 'platform' | 'bundle' | ''
+  const pollRef = useRef(null)
+
+  // 平台写回为异步：提交后轮询
+  useEffect(() => () => clearInterval(pollRef.current), [])
+  const poll = () => {
+    clearInterval(pollRef.current)
+    pollRef.current = setInterval(() => {
+      apiFetch(`/api/sy/tasks/${t.id}/sync-platform`).then(r => r.json()).then(j => {
+        if (j.status && j.status !== 'running') {
+          clearInterval(pollRef.current)
+          setPlat(j)
+          setBusy('')
+        }
+      }).catch(() => { })
+    }, 2000)
+  }
+
+  const doSync = async (target, dryRun = false) => {
+    setBusy(target); setMsg('')
+    try {
+      if (target === 'platform') {
+        const r = await apiFetch(`/api/sy/tasks/${t.id}/sync-platform`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dryRun }),
+        })
+        const d = await r.json()
+        if (!r.ok) throw new Error(d.error || '提交失败')
+        poll()
+      } else {
+        const r = await apiFetch(`/api/sy/tasks/${t.id}/sync`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target: 'bundle' }),
+        })
+        const d = await r.json()
+        if (!r.ok) throw new Error(d.error || '写回失败')
+        setBund(d)
+        setBusy('')
+      }
+    } catch (e) { setMsg(e.message); setBusy('') }
+  }
+
+  return (
+    <div className="card p-5 space-y-4 shadow-sm">
+      <div className="flex items-center gap-2 font-medium">
+        <PackageCheck size={16} className="text-primary" /> 正则改动写回（{isUpload ? '话术包模式' : '平台模式'}）
+        <span className="inline-flex items-center gap-1 rounded-full bg-warning-weak text-warning-strong px-2 py-0.5 text-xs">
+          <ShieldAlert size={11} /> 授权操作
+        </span>
+      </div>
+      <p className="text-xs text-muted-foreground leading-relaxed">
+        将回归验证通过（误翻转=0）的 {result?.keptChanges || ''} 条正则改动，按「keyword + answerKeywordDef 双字段、元素级替换/追加」写入
+        {isUpload
+          ? '本地话术包副本，并重新打包供下载导入平台。'
+          : '平台线上话术（dev 环境）：写前自动备份原树到 sync-backup/，写后回读元素级比对验证。'}
+      </p>
+
+      {isUpload ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {confirming !== 'bundle' ? (
+              <button onClick={() => setConfirming('bundle')} disabled={!!busy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
+                {busy === 'bundle' ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
+                写回话术包并打包
+              </button>
+            ) : (
+              <>
+                <button onClick={() => { setConfirming(''); doSync('bundle') }} disabled={!!busy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-destructive px-4 py-2 text-sm text-destructive-foreground hover:opacity-90 disabled:opacity-50">
+                  确认写回
+                </button>
+                <button onClick={() => setConfirming('')} className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-secondary">取消</button>
+              </>
+            )}
+            {syncState.bundle?.zip && (
+              <a href={appPath(`/api/sy/tasks/${t.id}/optimized-bundle`)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-success/40 bg-success-weak px-4 py-2 text-sm text-success-strong hover:opacity-90">
+                <Download size={14} /> 下载优化后话术包
+              </a>
+            )}
+          </div>
+          {syncState.bundle && (
+            <div className="text-xs text-muted-foreground">
+              上次写回：{syncState.bundle.at ? new Date(syncState.bundle.at).toLocaleString() : ''} · 成功 {syncState.bundle.ok}/{syncState.bundle.total} 处 · 包：{syncState.bundle.zip}
+            </div>
+          )}
+          {bund && (
+            <div className="rounded-lg border p-3 space-y-1.5 bg-muted/40">
+              <div className="text-sm font-medium">写回结果：成功 {bund.summary.ok}/{bund.summary.total} 处 · 包已生成 {bund.zip}</div>
+              <div className="max-h-40 overflow-auto space-y-1 font-mono text-xs">
+                {bund.results.map((r, i) => (
+                  <div key={i} className={r.ok ? 'text-success-strong' : 'text-warning-strong'}>
+                    {r.ok ? '✓' : '⚠'} [{r.bot}/{r.env}] {r.node}·{r.branch}：{r.msg}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {confirming !== 'platform' ? (
+              <>
+                <button onClick={() => setConfirming('platform')} disabled={!!busy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
+                  {busy === 'platform' ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
+                  写入平台（dev 环境）
+                </button>
+                <button onClick={() => doSync('platform', true)} disabled={!!busy}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border px-4 py-2 text-sm hover:bg-secondary disabled:opacity-50">
+                  <Info size={14} /> 先预检（不写入）
+                </button>
+              </>
+            ) : (
+              <>
+                <button onClick={() => { setConfirming(''); doSync('platform') }} disabled={!!busy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-destructive px-4 py-2 text-sm text-destructive-foreground hover:opacity-90 disabled:opacity-50">
+                  确认写入
+                </button>
+                <button onClick={() => setConfirming('')} className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-secondary">取消</button>
+              </>
+            )}
+          </div>
+          <div className="text-xs text-muted-foreground flex items-start gap-1.5">
+            <Info size={12} className="mt-0.5 shrink-0" />
+            需本机 Chrome（CDP 9222）已登录 sh.planet.byai.com；写入仅 dev 环境，发布前请人工核对；原树自动备份在 sync-backup/。
+          </div>
+          {plat && (
+            <div className="rounded-lg border p-3 space-y-1.5 bg-muted/40">
+              {plat.status === 'running' ? (
+                <div className="text-sm flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> 平台写入中…</div>
+              ) : plat.error ? (
+                <div className="text-sm text-destructive-strong">写回失败：{plat.error}</div>
+              ) : (
+                <>
+                  <div className="text-sm font-medium">
+                    写入结果：成功 {plat.summary?.ok ?? 0}/{plat.summary?.total ?? plat.results?.length ?? 0} 处
+                  </div>
+                  <div className="max-h-40 overflow-auto space-y-1 font-mono text-xs">
+                    {(plat.results || []).map((r, i) => (
+                      <div key={i} className={r.ok ? 'text-success-strong' : 'text-warning-strong'}>
+                        {r.ok ? '✓' : '⚠'} [{r.node}·{r.branch}] {r.kind === 'modify' ? '替换' : '追加'}：{r.msg}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {msg && <div className="rounded-lg border border-destructive/40 bg-destructive-weak p-3 text-sm text-destructive-strong">{msg}</div>}
     </div>
   )
 }
