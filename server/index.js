@@ -670,31 +670,22 @@ route('POST', /^\/api\/sy\/bundle$/, async (m, body, q, req, headers) => {
   const bId = `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const zipPath = path.join(UPLOADS, `${bId}.zip`);
   fs.writeFileSync(zipPath, file.content);
-  // 识别包内 bot：manifest.json 的 bot 字段 或 bot_<id>/ 目录名
-  let bots = [], err = '';
+  // 识别包内 bot：probe_bundle.py（支持 huashubao 破解包 / 百应原生导出包 / 套娃包，文件名编码自适应）
+  let bots = [], names = [], err = '', kind = 'huashubao';
   try {
-    const tmp = path.join(UPLOADS, `${bId}_peek`);
-    fs.rmSync(tmp, { recursive: true, force: true });
-    fs.mkdirSync(tmp, { recursive: true });
-    // 只解 manifest 与顶层目录名（不整包解压，避免大包拖慢请求）
-    try { execSync(`unzip -o -q ${JSON.stringify(zipPath)} manifest.json -d ${JSON.stringify(tmp)}`, { timeout: 60000 }); } catch { }
-    const mf = path.join(tmp, 'manifest.json');
-    if (fs.existsSync(mf)) {
-      try {
-        const j = JSON.parse(fs.readFileSync(mf, 'utf8'));
-        if (Array.isArray(j)) bots = [...new Set(j.map(x => String(x.bot || '')).filter(Boolean))];
-      } catch { }
-    }
-    if (!bots.length) {
-      const listing = execSync(`unzip -l ${JSON.stringify(zipPath)}`, { encoding: 'utf8', timeout: 60000 });
-      bots = [...new Set([...listing.matchAll(/bot_(\d+)\//g)].map(x => x[1]))];
-    }
-    fs.rmSync(tmp, { recursive: true, force: true });
-    if (!bots.length) err = '话术包内未识别到 bot（既无 manifest.json 的 bot 字段，也无 bot_<id>/ 目录）';
-  } catch (e) { err = '话术包读取失败：' + String(e.message || e).slice(0, 120); }
-  syBundleJobs.set(bId, { status: err ? 'invalid' : 'received', name: file.name, bots, botId: bots[0] || '', error: err, size: file.content.length });
+    const probe = execSync(`python3 ${JSON.stringify(path.join(process.cwd(), 'server', 'probe_bundle.py'))} ${JSON.stringify(zipPath)}`, { encoding: 'utf8', timeout: 300000, maxBuffer: 10 * 1024 * 1024 });
+    const pj = JSON.parse(probe);
+    kind = pj.kind || 'huashubao';
+    bots = (pj.bots || []).map(x => x.id).filter(Boolean);
+    names = (pj.bots || []).map(x => ({ id: x.id, name: x.name || '', decisionNodes: x.decisionNodes || 0, nodesWithKeyword: x.nodesWithKeyword || 0 }));
+    if (pj.error && !bots.length) err = pj.error;
+  } catch (e) {
+    err = '话术包读取失败：' + String(e.stderr || e.message || e).slice(0, 160);
+  }
+  if (!bots.length && !err) err = '话术包内未识别到 bot（支持两种格式：①平台「话术导出」原生包 robot_def.json；②huashubao 破解包 manifest.json/bot_<id>/）';
+  syBundleJobs.set(bId, { status: err ? 'invalid' : 'received', name: file.name, bots, botNames: names, botId: bots[0] || '', error: err, size: file.content.length, kind });
   if (err) return bad(err);
-  return ok({ bundleId: bId, name: file.name, bots, botId: bots[0] });
+  return ok({ bundleId: bId, name: file.name, bots, botNames: names, botId: bots[0], kind });
 });
 
 // 话术包解析结果（前端二选一时展示包内 bot 列表）

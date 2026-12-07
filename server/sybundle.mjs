@@ -52,6 +52,102 @@ const asJson = v => { try { return typeof v === 'string' ? JSON.parse(v) : v; } 
 
 // 导出一个 bot 的话术包（dev+prod 双环境全量树 + 元数据 + 侧库）
 // 支持本地夹具模式：params.referenceBundle = 已导出的话术包 zip 绝对路径（跳过 CDP）
+// ---------- 百应原生导出包 → 标准 bundle 布局 ----------
+// 原生包形态（平台「话术导出」下载的 zip）：
+//   <sceneDefId>_<robotDefId>_<日期>/  { robot_def.json, scene_def.json, scene_node.json,
+//                                        decision.json, knowledge_base.json, scene_variable.json, ttsRecording/ }
+// 特征：无 manifest.json、无 bot_<id>/ 目录；decision.json 是扁平节点表（root=true 的为树根）
+// 转换目标：bundle/bot_<robotDefId>/{dev,prod}/{scene_node_list.json, trees/<sceneNodeId>.json}
+// 说明：原生 decision.json 只含「主树」节点（root 节点的子树已内嵌或散列），无 prod 环境差异，
+//      故 dev/prod 写入同一份内容（写回时会双环境同写，与 huashubao 包行为一致）。
+const isNativeExport = (dir, zipPath) => {
+  if (fs.existsSync(path.join(dir, 'manifest.json'))) return false;
+  // 直接看 zip 清单（不解压全包，原生包含 wav 可能很大）
+  let listing = '';
+  try { listing = execSync(`unzip -l ${JSON.stringify(zipPath)}`, { encoding: 'utf8', timeout: 120000 }); } catch { return false; }
+  return /(^|\/)(robot_def|scene_def|decision|scene_node)\.json\s*$/m.test(listing);
+};
+
+function convertNativeExport(zipPath, bundleDir, log) {
+  const stage = path.join(bundleDir, '_native_stage');
+  fs.rmSync(stage, { recursive: true, force: true });
+  fs.mkdirSync(stage, { recursive: true });
+  // 只解 json（wav 录音/大附件不需要）
+  execSync(`cd ${JSON.stringify(stage)} && unzip -o -q ${JSON.stringify(zipPath)} -x "__MACOSX/*" "*.DS_Store" "*.wav" "*.mp3" "ttsRecording/*"`, { timeout: 10 * 60 * 1000 });
+  // 找到含这几个 json 的那一层目录
+  const findDir = (d, depth = 0) => {
+    if (depth > 4) return null;
+    let ents = [];
+    try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return null; }
+    if (ents.some(e => e.isFile() && e.name === 'decision.json')) return d;
+    for (const e of ents) if (e.isDirectory()) { const r = findDir(path.join(d, e.name), depth + 1); if (r) return r; }
+    return null;
+  };
+  const src = findDir(stage);
+  if (!src) { fs.rmSync(stage, { recursive: true, force: true }); throw new Error('原生包内未找到 decision.json'); }
+  const rd = (f) => { try { return JSON.parse(fs.readFileSync(path.join(src, f), 'utf8')); } catch { return null; } };
+  const robotDef = rd('robot_def.json') || {};
+  const sceneDef = rd('scene_def.json') || {};
+  const sceneNodes = rd('scene_node.json') || [];
+  const decisions = rd('decision.json') || [];
+  const kb = rd('knowledge_base.json');
+  if (!Array.isArray(decisions) || !decisions.length) { fs.rmSync(stage, { recursive: true, force: true }); throw new Error('原生包 decision.json 为空'); }
+  const botId = String(robotDef.robotDefId || sceneDef.robotDefId || '');
+  if (!botId) { fs.rmSync(stage, { recursive: true, force: true }); throw new Error('原生包内未找到 robotDefId'); }
+  const SD = sceneDef.sceneDefId || sceneNodes[0]?.sceneDefId || 0;
+
+  // 组树：root=true 的节点为根；若 root 缺失，取 parentId 不在集合内的节点为根
+  const idSet = new Set(decisions.map(d => String(d.decisionId)));
+  const isRoot = d => d.root === true || d.parentId == null || d.parentId === -1 || !idSet.has(String(d.parentId));
+  const roots = decisions.filter(isRoot);
+  // 按 sceneNodeId 归属：主树上的 root → 对应 sceneNode；其余（特殊处理树）挂到主 sceneNode 下
+  const mainNodeId = sceneNodes[0]?.sceneNodeId;
+  const trees = new Map();  // sceneNodeId → [rootNode...]
+  for (const r of roots) {
+    const nid = r.sceneNodeId || mainNodeId;
+    if (!trees.has(nid)) trees.set(nid, []);
+    trees.get(nid).push(r);
+  }
+  // 多根时，把非首个根作为 childrenList 挂在主根下（保持流程可达）
+  const built = new Map();
+  for (const [nid, rts] of trees) {
+    const base = JSON.parse(JSON.stringify(rts[0]));
+    base.childrenList = [
+      ...(Array.isArray(base.childrenList) ? base.childrenList : []),
+      ...rts.slice(1).map(r => JSON.parse(JSON.stringify(r))),
+    ];
+    built.set(nid, base);
+  }
+
+  const manifest = [];
+  for (const env of ['dev', 'prod']) {
+    const botDir = path.join(bundleDir, `bot_${botId}`, env);
+    fs.mkdirSync(path.join(botDir, 'trees'), { recursive: true });
+    const nodeList = sceneNodes.map(n => ({ ...n }));
+    // 若主 sceneNode 未出现在 scene_node.json（极端情况），补齐
+    for (const nid of built.keys()) {
+      if (!nodeList.some(n => n.sceneNodeId === nid)) nodeList.push({ sceneNodeId: nid, sceneNodeName: `节点${nid}`, sceneDefId: SD });
+    }
+    fs.writeFileSync(path.join(botDir, 'scene_node_list.json'), JSON.stringify({ code: 200, data: nodeList }));
+    for (const [nid, rootNode] of built) {
+      const payload = { code: 200, data: { decisionNodeBO: rootNode } };
+      fs.writeFileSync(path.join(botDir, 'trees', `${nid}.json`), JSON.stringify(payload));
+    }
+    fs.writeFileSync(path.join(botDir, 'robot_info.json'), JSON.stringify({ code: 200, data: { name: robotDef.name || sceneDef.name || '', robotDefId: Number(botId) } }));
+    fs.writeFileSync(path.join(botDir, 'sceneDeploy_info.json'), JSON.stringify({ code: 200, data: { sceneDefId: SD, sceneRecordId: null, sceneName: sceneDef.name || '' } }));
+    if (kb) fs.writeFileSync(path.join(botDir, 'kb_list.json'), JSON.stringify(kb));
+    manifest.push({ bot: botId, env, nodes: built.size });
+  }
+  fs.writeFileSync(path.join(bundleDir, 'manifest.json'), JSON.stringify(manifest, null, 1));
+  // 侧库：原生包无 global_sides，写空
+  fs.writeFileSync(path.join(bundleDir, 'lib_kw.json'), JSON.stringify({}));
+  fs.rmSync(stage, { recursive: true, force: true });
+  log(`原生导出包已转换：bot ${botId}「${robotDef.name || ''}」· sceneDefId ${SD} · ${built.size} 棵树（${[...built.keys()].join('、')}）`);
+  return { botId, sceneDefId: SD, sceneName: sceneDef.name || robotDef.name || '', trees: built.size };
+}
+
+export { isNativeExport, convertNativeExport };
+
 export async function exportBotBundle(taskId, task, log) {
   const botId = task.bot_id;
   const dir = path.join(process.cwd(), 'data', 'sy-tasks', taskId);
@@ -61,11 +157,20 @@ export async function exportBotBundle(taskId, task, log) {
   // ---- 本地夹具模式 ----
   if (task.params && task.params.referenceBundle && fs.existsSync(task.params.referenceBundle)) {
     const zip = task.params.referenceBundle;
-    log(`话术包导出：本地夹具 ${path.basename(zip)}（跳过 CDP）`);
-    execSync(`unzip -o -q ${JSON.stringify(zip)} -d ${JSON.stringify(bundleDir)} -x "__MACOSX/*" "*.DS_Store"`, { timeout: 5 * 60 * 1000 });
+    // 原生导出包兼容：先转换成标准布局再走夹具路径
+    let nativeBotId = null;
+    if (isNativeExport(path.join(path.dirname(zip), '..'), zip)) {
+      const cv = convertNativeExport(zip, bundleDir, log);
+      nativeBotId = cv.botId;
+      log(`场景名：${cv.sceneName || '（未知）'}`);
+    } else {
+      log(`话术包导出：本地夹具 ${path.basename(zip)}（跳过 CDP）`);
+      execSync(`unzip -o -q ${JSON.stringify(zip)} -d ${JSON.stringify(bundleDir)} -x "__MACOSX/*" "*.DS_Store"`, { timeout: 5 * 60 * 1000 });
+    }
     // zip 内是 manifest.json + bot_{id}/... 直接平铺
     const manifest = (() => { try { return JSON.parse(fs.readFileSync(path.join(bundleDir, 'manifest.json'), 'utf8')); } catch { return []; } })();
-    const botDir = path.join(bundleDir, `bot_${botId}`);
+    const botId = nativeBotId || task.bot_id;
+    const botDir = nativeBotId ? path.join(bundleDir, `bot_${nativeBotId}`) : path.join(bundleDir, `bot_${botId}`);
     if (!fs.existsSync(botDir)) throw new Error(`本地话术包中无 bot_${botId}（现有：${fs.readdirSync(bundleDir).filter(d => d.startsWith('bot_')).join('、')}）`);
     // 侧库：bot 目录下 global_sides/ 或 bundle 根部；或 params.referenceSides 指定目录
     const sideDir = [task.params.referenceSides, path.join(botDir, 'global_sides'), path.join(bundleDir, 'global_sides')]

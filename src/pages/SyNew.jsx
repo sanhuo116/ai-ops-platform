@@ -180,12 +180,29 @@ export default function SyNew() {
                       <Loader2 size={20} className="animate-spin" /> 识别话术包内 bot…
                     </div>
                   ) : bundle ? (
-                    <div className="flex items-center justify-center gap-2 text-sm">
-                      <CheckCircle2 size={16} className="text-success" />
-                      <span className="font-medium">{bundle.name}</span>
-                      <span className="text-muted-foreground">· 包内 bot：{bundle.bots.join('、')}</span>
-                      <button onClick={e => { e.stopPropagation(); setBundle(null); setBundleFile(null); if (bundleRef.current) bundleRef.current.value = '' }}
-                        className="text-muted-foreground hover:text-destructive"><X size={14} /></button>
+                    <div className="text-sm space-y-1">
+                      <div className="flex items-center justify-center gap-2">
+                        <CheckCircle2 size={16} className="text-success" />
+                        <span className="font-medium">{bundle.name}</span>
+                        <span className="text-muted-foreground">· 包内 {bundle.bots.length} 个 bot{bundle.kind === 'native' ? '（平台原生导出包）' : ''}</span>
+                        <button onClick={e => { e.stopPropagation(); setBundle(null); setBundleFile(null); if (bundleRef.current) bundleRef.current.value = '' }}
+                          className="text-muted-foreground hover:text-destructive"><X size={14} /></button>
+                      </div>
+                      {bundle.botNames?.length > 1 ? (
+                        <div className="text-xs text-muted-foreground max-h-20 overflow-auto">
+                          {bundle.botNames.map(b => (
+                            <div key={b.id} className="flex justify-between gap-3 px-4">
+                              <span className="mono">{b.id}</span>
+                              <span className="truncate">{b.name || '（未命名）'}</span>
+                              {b.nodesWithKeyword === 0 && <span className="text-warning-strong shrink-0">无分支词</span>}
+                            </div>
+                          ))}
+                        </div>
+                      ) : bundle.botNames?.[0]?.nodesWithKeyword === 0 ? (
+                        <div className="text-xs text-warning-strong px-4">
+                          ⚠ 该包导出的 {bundle.botNames[0].decisionNodes} 个节点均无分支词（多为通知/告知型话术，无可巡检的正则分支），建任务后巡检结果为空。
+                        </div>
+                      ) : null}
                     </div>
                   ) : (
                     <div>
