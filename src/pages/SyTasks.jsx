@@ -2,7 +2,7 @@ import { apiFetch, appPath } from '../platform.js'
 // SyTasks.jsx —— 私有化规则版话术优化 · 执行结果（任务列表 + 详情四件套 + 质检问题回归发起）
 import { useState, useEffect, useRef } from 'react'
 import { Link, useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, RefreshCw, Download, FileSpreadsheet, FileText, Loader2, CheckCircle2, XCircle, Clock, UploadCloud, PackageCheck, ShieldAlert, Info } from 'lucide-react'
+import { ArrowLeft, RefreshCw, Download, FileSpreadsheet, FileText, Loader2, CheckCircle2, XCircle, Clock, UploadCloud, PackageCheck, ShieldAlert, Info, RotateCcw } from 'lucide-react'
 import { fmtTime } from '../time.js'
 import SearchBox, { useSearch } from '../components/SearchBox.jsx'
 
@@ -138,7 +138,18 @@ export function SyTaskDetail() {
           </div>
         )}
         {t.status === 'failed' && (
-          <div className="rounded-lg border border-destructive/40 bg-destructive-weak p-3 text-sm text-destructive-strong">{t.error}</div>
+          <div className="rounded-lg border border-destructive/40 bg-destructive-weak p-3 text-sm text-destructive-strong flex items-start justify-between gap-3">
+            <span className="break-all">{t.error}</span>
+            <button
+              onClick={async e => {
+                e.currentTarget.disabled = true
+                await apiFetch(`/api/sy/tasks/${t.id}/rerun`, { method: 'POST' })
+                setTimeout(() => load(), 1200)
+              }}
+              className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-destructive/50 px-3 py-1.5 text-xs hover:bg-destructive/10">
+              <RotateCcw size={13} /> 重跑任务
+            </button>
+          </div>
         )}
       </div>
 
