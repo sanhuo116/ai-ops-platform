@@ -135,6 +135,16 @@ ${scenePrompt(scene)}
   const blSample = [...blNormSet].slice(0, 30); // 仅提示用途，强制查重在本地 sanitize
   const user = `【已占用问句示例（前 ${blSample.length} 条，不得重复）】\n${blSample.join(' | ')}\n\n【本批条目】\n${lines}`;
 
+  // 断点复用：同一批次结果已落盘（服务重启/失败重试）则直接读回，跳过 LLM
+  if (outPath && fs.existsSync(outPath)) {
+    try {
+      const cached = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+      if (Array.isArray(cached) && cached.length === batch.length) {
+        log(`批复用：${outPath.split('/').pop()}（${cached.reduce((a, b) => a + (b.raw?.length || 0), 0)} 条候选）`);
+        return cached;
+      }
+    } catch { }
+  }
   // 网关 60s 硬切对策：关思考 + JSON 输出（长 prompt 首字延迟才不超 504）
   const NOTHINK = { chat_template_kwargs: { enable_thinking: false }, response_format: { type: 'json_object' } };
   const { text } = await chat([

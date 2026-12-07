@@ -57,20 +57,36 @@ export function parseJSONLoose(text) {
   if (!text) return null;
   const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
   const s = fence ? fence[1] : text;
+  // 候选起点：整体优先（JSON.parse 直接成功就返回），再逐个花括号位置前后向配平
+  const candidates = [];
+  const trimmed = s.trim();
+  if (trimmed.startsWith('{')) {
+    try { candidates.push(JSON.parse(trimmed)); } catch { /* 尾部有杂质，走配平 */ }
+  }
   const opens = [];
   for (let i = 0; i < s.length; i++) if (s[i] === '{') opens.push(i);
-  for (let k = opens.length - 1; k >= 0; k--) {
-    const start = opens[k];
+  // 从最外层（第一个 {）开始尝试配平——嵌套对象（如 elements）时「取最后一个 {」只会拿到内层片段
+  for (const start of [...opens.slice(0, 3), ...opens.slice(-3).reverse()]) {
     let depth = 0, inStr = false, esc = false;
     for (let i = start; i < s.length; i++) {
       const c = s[i];
       if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
       if (c === '"') inStr = true;
       else if (c === '{') depth++;
-      else if (c === '}') { depth--; if (depth === 0) { try { return JSON.parse(s.slice(start, i + 1)); } catch { break; } } }
+      else if (c === '}') { depth--; if (depth === 0) { try { candidates.push(JSON.parse(s.slice(start, i + 1))); } catch { } break; } }
     }
   }
-  return null;
+  // 挑选候选：优先包含列表键（general/negatives/items 等）的；否则键多者胜——避免把内层片段当结果
+  const LIST_KEYS = ['general', 'negatives', 'items', 'results', 'rows', 'cases', 'questions'];
+  let best = null, bestRank = -1;
+  for (const c of candidates) {
+    if (!c || typeof c !== 'object' || Array.isArray(c)) continue;
+    const n = Object.keys(c).length;
+    const hits = LIST_KEYS.filter(k => Array.isArray(c[k])).length;
+    const rank = hits > 0 ? 100 + hits * 10 + n : n;
+    if (rank > bestRank) { best = c; bestRank = rank; }
+  }
+  return best;
 }
 
 // 取最外层（第一个平衡对象）：适合顶层带集合键（turns/results/cases）而内层对象会干扰「取最后」策略的输出

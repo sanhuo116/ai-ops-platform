@@ -5,25 +5,32 @@
 import { chat, parseJSONLoose } from './llm.mjs';
 
 // ---------- 第一段 prompt：意图 + 泛化 + 规避（tokens 由第二段小调用/本地推导） ----------
-const LIST_PROMPT = (q) => `你是客服话术关键词生成专家。对用户问句完成三件事：
+const LIST_PROMPT = (q) => `你是客服话术关键词生成专家。对用户问句完成四件事：
 【1】理解句意与意图（一句话概括）。
-【2】场景泛化：不脱离原意，写出恰好 15 条同义说法（口语省略、语气词呀啦哦、宾语前置、完成态变化好了/完了/过了/成功了/搞定了、主语省略等）。泛化句一律用陈述/感叹句式，禁止出现 疑问词（吗/没/怎么/哪/吧）与否定词（没/不/别/未）——完成态一律用肯定表达。每条泛化句必须保留问句中的核心动词/名词字面或其单字缩略（如 下载→下、报警→报、缴费→缴），不要换成字面完全不同的说法（如 报警→找警察），关键词正则要靠这些字面命中。
-【3】规避案例：恰好 10 条——加入规避关键词后【原句意改变】的句子，按句意从这些维度取：否定（没/不/未/别）、疑问（吗/没有/怎么/哪）、意愿指令（要/想/去/不用/请/记得/先/等）、索取资源（链接/地址/包）。
-只输出一个 JSON 对象，general 恰好 15 个真实中文句子、negatives 恰好 10 个真实中文句子，每句不超过 15 个字，禁止占位符文字：
-{"intent":"一句话意图","general":["泛化句1","泛化句2","泛化句3","泛化句4","泛化句5","泛化句6","泛化句7","泛化句8","泛化句9","泛化句10","泛化句11","泛化句12","泛化句13","泛化句14","泛化句15"],"negatives":["规避句1","规避句2","规避句3","规避句4","规避句5","规避句6","规避句7","规避句8","规避句9","规避句10"]}
+【2】关键要素拆解：按汉语自然语言的表达习惯，分析这句话由哪些关键要素构成，逐个列出——动作要素（做什么：报警/缴费/下载/投诉）、对象要素（针对什么：app/医保/短信）、场景要素（在哪/找谁：派出所/公安局/民警/客服）、状态要素（完成情况：过/了/好了/搞定）。每个要素给出 2~4 个口语同义说法（真实会说出口的完整短语，如 报警→报过警/报了警/去派出所了/去公安局了/找民警报了案；下载→下载了/装好了/下好了）。同义说法不许生造。
+【3】场景泛化 15 条：在【要素一一泛化】的前提下不脱离原意——
+  a) 要素覆盖：【2】中每个要素的每个同义说法都要体现到泛化句里（把说法套进完整句子，如 派出所→「我昨天去派出所报过案了」）；
+  b) 字面保留：至少 6 条保留原句核心动词字面或其单字缩略（如 报警→报过警/报了警、缴费→缴过了），关键词正则要靠这些字面命中；
+  c) 要素替换：其余各条用要素同义说法替换核心要素生成（如 去派出所了/去公安局了/找民警了），再辅以语气词（呀/啦/哦/呢）、宾语前置、主语省略、完成态变化（好了/完了/过了/搞定了）。
+  d) 自然通顺：每条都必须是独立写出的自然汉语口语，符合汉语表达习惯；禁止套模板——不许把同一时间/地点状语机械复制到每句（如每句都带「昨天」），不许只加语气词凑数；句式要多样（陈述句/感叹句/宾语前置/省略主语至少各出现）。
+  泛化句一律用陈述/感叹句式，禁止出现 疑问词（吗/没/怎么/哪/吧）与否定词（没/不/别/未）。每句不超过 15 个字。
+【4】规避案例：恰好 10 条——加入规避关键词后【原句意改变】的句子，按句意从这些维度取：否定（没/不/未/别）、疑问（吗/没有/怎么/哪）、意愿指令（要/想/去/不用/请/记得/先/等）、索取资源（链接/地址/包）。
+只输出一个 JSON 对象，general 恰好 15 个真实中文句子、negatives 恰好 10 个真实中文句子，禁止占位符文字：
+{"intent":"一句话意图","elements":{"要素名如动作":["同义说法1","同义说法2"],"要素名如场景":["同义说法1","同义说法2"]},"general":["泛化句1","泛化句2","泛化句3","泛化句4","泛化句5","泛化句6","泛化句7","泛化句8","泛化句9","泛化句10","泛化句11","泛化句12","泛化句13","泛化句14","泛化句15"],"negatives":["规避句1","规避句2","规避句3","规避句4","规避句5","规避句6","规避句7","规避句8","规避句9","规避句10"]}
+（elements 的 key 用实际要素名，值是该要素的同义说法数组）
 用户问句：${q}
 【重要】禁止任何分析、翻译或解释，不要输出思考过程，第一步就直接输出 JSON 对象。`;
 
 // ---------- 第二段 prompt：词元提取（独立小调用，输出很小） ----------
-const TOKENS_PROMPT = (q, general, negatives) => `问句「${q}」的泛化句：${general.join('；')}。规避案例：${negatives.join('；')}。
-提取正则设计词元（只输出 JSON）：core=泛化句中表达核心动作/话题的词及口语缩略（如 下载/下）；state=完成态字词（好/完/过/了/成功/上了…按句意）；left=规避案例中出现在核心词前使句意改变的词（1-2字，如 没/不/别/要/想/去/不用/请/记得/先/怎么/有/法）；right=出现在核心词后使句意改变的疑问/索取词（如 吗/没有/链接/地址）；rightDist=右扫距离(5~20整数)；obj=对象词（app/软件等，可空数组）。
+const TOKENS_PROMPT = (q, general, negatives, elementsText) => `问句「${q}」。要素同义说法：${elementsText || '（无）'}。泛化句：${general.join('；')}。规避案例：${negatives.join('；')}。
+提取正则设计词元（只输出 JSON）：core=必须同时包含 ①核心动作字面及单字缩略（报警→报警/报）②要素同义说法中的实体词（去派出所了→派出所、去公安局了→公安局、找民警了→民警、装好了→装好）③泛化句中高频的动作/话题词——这些词都要进 core 分支，正则靠它们命中所有泛化句；state=完成态字词（好/完/过/了/成功/上了…按句意）；left=规避案例中出现在核心词前使句意改变的词（1-2字，如 没/不/别/要/想/去/不用/请/记得/先/怎么/有/法）；right=出现在核心词后使句意改变的疑问/索取词（如 吗/没有/链接/地址）；rightDist=右扫距离(5~20整数)；obj=对象词（app/软件等，可空数组）。
 输出：{"core":[".."],"state":[".."],"left":[".."],"right":[".."],"rightDist":12,"obj":[".."]}
 【重要】禁止任何分析或解释，第一步就直接输出 JSON 对象。`;
 
 // ---------- 词元候选常量 ----------
 const STATE_CANDS = ['成功', '好了', '完了', '上了', '好', '完', '过', '毕', '了', '定', '妥', '结', '清', '上', '啦', '喽', '咯', '哦', '噢', '呀', '哈'];
 const LEFT_CANDS = ['没', '不', '未', '别', '怎', '么', '咋', '哪', '何', '不用', '要', '想', '去', '来', '得', '记', '先', '等', '请', '帮我', '有', '无'];
-const CORE_DICT = ['下载', '安装', '收到', '打开', '登录', '注册', '缴费', '充值', '办理', '取消', '确认', '同意', '咨询', '投诉', '查询', '购买', '预约', '签字', '体检', '理赔', '续保', '退款', '到账', '发货', '签收', '报警', '付款', '发货', '激活', '审核', '通过', '生效', '到账'];
+const CORE_DICT = ['下载', '安装', '收到', '打开', '登录', '注册', '缴费', '充值', '办理', '取消', '确认', '同意', '咨询', '投诉', '查询', '购买', '预约', '签字', '体检', '理赔', '续保', '退款', '到账', '发货', '签收', '报警', '付款', '激活', '审核', '通过', '生效', '派出所', '公安局', '民警', '客服', '营业厅', '网点'];
 const BRIDGE_RE = /^(弄|搞|办|处理|给|帮|安排|操作|解决|开始|继续)$/;
 
 // 本地词元推导（tokens 调用失败时的确定性兜底）
@@ -336,6 +343,18 @@ export async function adaptToUserLists(q, general, negatives, { prevRegex = '', 
   return { regex: rep.bestRegex, verified: rep.best, ok: true, reason: '', rounds: rep.rounds, elapsedMs: Date.now() - t0 };
 }
 
+// 列表退化检测：泛化句间 bigram Jaccard 相似度过高或重复 → 机械套模板，不合格
+function degenerateList(general, q) {
+  const grams = t => { const s = String(t).replace(/[，。！？、\s我的是了]/g, ''); const g = new Set(); for (let i = 0; i < s.length - 1; i++) g.add(s.slice(i, i + 2)); return g; };
+  const jac = (a, b) => { let inter = 0; for (const x of a) if (b.has(x)) inter++; return inter / Math.max(1, Math.min(a.size, b.size)); };
+  const sets = general.map(grams);
+  const uniq = new Set(general);
+  if (uniq.size < general.length - 1) return true;   // 明显重复
+  let similarPairs = 0;
+  for (let i = 0; i < sets.length; i++) for (let j = i + 1; j < sets.length; j++) if (jac(sets[i], sets[j]) > 0.75) similarPairs++;
+  return similarPairs >= Math.max(4, Math.floor(general.length / 2));   // 过半雷同 → 退化
+}
+
 // ---------- 主流程 ----------
 export async function generateOne(q, { rounds = 4, retryHint = 1, log = () => { } } = {}) {
   const t0 = Date.now();
@@ -348,17 +367,22 @@ export async function generateOne(q, { rounds = 4, retryHint = 1, log = () => { 
     ? LIST_PROMPT(q).replace('每句不超过 15 个字', `每句不超过 ${maxLen} 个字`) + `\n【重试注意】上一轮结果未能通过验证，请换一组更贴近口语、且核心动词字面突出的说法。`
     : LIST_PROMPT(q);
 
-  // 第一段：意图 + 泛化 + 规避（三次尝试：先关思考求快，再开思考求稳）
+  // 第一段：意图 + 要素拆解 + 泛化 + 规避（最多 3 批：退化/格式不符/过少都换一批重来）
   let lists = null, srcErr = '';
   for (let attempt = 1; attempt <= 3 && !lists; attempt++) {
     try {
       if (attempt > 1) await new Promise(r => setTimeout(r, 1000));
-      const r1 = await chat([{ role: 'user', content: listPrompt }],
-        { maxTokens: 2400, temperature: temp, extra: attempt === 1 ? NOTHINK : { response_format: { type: 'json_object' } }, timeoutMs: 70000 });
+      const batchHint = attempt > 1 ? `\n【第 ${attempt} 次要求】上一批不合格（句式雷同或格式错误），这批必须句式多样、自然通顺、要素说法各异。` : '';
+      const r1 = await chat([{ role: 'user', content: listPrompt + batchHint }],
+        { maxTokens: 6000, temperature: Math.min(0.95, temp + 0.15 * (attempt - 1)), extra: attempt === 1 ? NOTHINK : { response_format: { type: 'json_object' } }, timeoutMs: 70000 });
       const p = parseJSONLoose(r1.text);
       if (!p || !Array.isArray(p.general) || !Array.isArray(p.negatives)) throw new Error('列表格式不符');
-      lists = p;
-    } catch (e) { srcErr = e.message; }
+      const g = p.general.map(s => String(s).trim()).filter(s => !badItem(s));
+      const n = p.negatives.map(s => String(s).trim()).filter(s => !badItem(s));
+      if (g.length < 5 || n.length < 3) throw new Error(`列表条数不足（泛化${g.length}/规避${n.length}）`);
+      if (degenerateList(g, q)) throw new Error('泛化列表退化（句式雷同/机械套模板）');
+      lists = { ...p, general: g, negatives: n };
+    } catch (e) { srcErr = e.message; log(`第 ${attempt} 批不合格：${e.message}`); }
   }
 
   if (!lists) {
@@ -366,22 +390,45 @@ export async function generateOne(q, { rounds = 4, retryHint = 1, log = () => { 
     return fallback(q, t0, srcErr);
   }
 
-  const general = lists.general.map(s => String(s).trim()).filter(s => !badItem(s));
-  const negatives = lists.negatives.map(s => String(s).trim()).filter(s => !badItem(s));
-  if (general.length < 5 || negatives.length < 3) {
-    log(`LLM 列表过少（泛化${general.length}/规避${negatives.length}），使用本地兜底`);
-    return fallback(q, t0, '列表条数不足', general, negatives);
-  }
+  const general = lists.general;
+  const negatives = lists.negatives;
 
   // 词元：小调用（快、输出小），失败则本地推导——不阻塞主链路
+  // 要素同义说法（LIST 第一步产出）传入词元 prompt，并合并其实体词进 core 分支
+  const els = lists.elements && typeof lists.elements === 'object' ? lists.elements : null;
+  const elementsText = els ? Object.entries(els).map(([k, v]) => `${k}: ${(Array.isArray(v) ? v : []).join('/')}`).join('；') : '';
   let tokens = null;
   try {
-    const r2 = await chat([{ role: 'user', content: TOKENS_PROMPT(q, general, negatives) }],
+    const r2 = await chat([{ role: 'user', content: TOKENS_PROMPT(q, general, negatives, elementsText) }],
       { maxTokens: 600, temperature: 0.2, extra: NOTHINK, timeoutMs: 60000 });
     tokens = normalizeTokens(parseJSONLoose(r2.text));
     if (tokens) log('词元(来自LLM): ' + JSON.stringify(tokens));
   } catch { /* 本地推导 */ }
   if (!tokens) { tokens = deriveTokensLocally(q, general, negatives); log('词元(本地推导): ' + JSON.stringify(tokens)); }
+
+  // 要素实体词（派出所/公安局/民警…）并入 core：保证泛化句里的要素替换说法都能被正则命中
+  // 但时间/程度类状语（昨天/刚才/已经）不是核心要素——它们常出现在泛化句里，做核心词会误放行无关句
+  if (els) {
+    const STOPW = /^(动作|对象|场景|状态|要素)$/;
+    const TIME = /^(昨天|今天|前天|明天|刚才|刚刚|早上|上午|中午|下午|晚上|之前|以后|以前|当时|现在|最近|上次|这次|已经|马上|立刻|一直|终于|然后|后来|当时)$/;
+    for (const [k, v] of Object.entries(els)) {
+      if (STOPW.test(k) || /时间|时点|日期/.test(k) || !Array.isArray(v)) continue;
+      for (const syn of v) {
+        for (const w of String(syn).match(/[\u4e00-\u9fa5]{2,4}/g) || []) {
+          if (w.length >= 2 && w.length <= 4 && !tokens.core.includes(w) && !STATE_CANDS.includes(w) && !TIME.test(w)
+            && !/^(已经|都|完全|一下|一下下|这个|那个|什么|怎么|可以|没有|就是|关于)$/.test(w)) {
+            tokens.core.push(w);
+          }
+        }
+      }
+    }
+    if (tokens.core.length > 12) {
+      // 保留长词优先（长词区分度更高），再按原序补齐
+      const longs = tokens.core.filter(w => w.length >= 2);
+      tokens.core = longs.slice(0, 12);
+    }
+    log(`要素实体词并入 core: [${tokens.core.join(',')}]`);
+  }
 
   // 变体搜索 + 增量修复
   const rep = repairSearch(tokens, general, negatives, { rounds: effRounds, log });

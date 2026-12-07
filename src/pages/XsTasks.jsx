@@ -103,6 +103,10 @@ export function XsTaskDetail() {
           <h1 className="text-lg font-bold">{t.name || t.id}</h1>
           <Badge status={t.status} />
         </div>
+        {(t.status === 'failed' || t.status === 'queued') && (
+          <button onClick={async () => { await apiFetch(`/api/xs/tasks/${id}/rerun`, { method: 'POST' }); load() }}
+            className="btn-ghost text-xs flex items-center gap-1"><RefreshCw className="w-3.5 h-3.5" />重跑</button>
+        )}
         {t.status === 'done' && (
           <div className="flex items-center gap-2">
             <a className="btn-ghost text-xs flex items-center gap-1" href={appPath(`/api/xs/tasks/${id}/download/tpl`)}><Download className="w-3.5 h-3.5" />导入模板</a>

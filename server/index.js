@@ -1016,10 +1016,12 @@ function xsPump() {
     .catch(() => { })
     .finally(() => { xsRunning = false; xsPump(); });
 }
-// 服务重启后遗留 running 任务标记失败
+// 服务重启后遗留 running/pending 任务重新入队（批次结果已落盘，重跑只补缺口）
 for (const t of listXsTasks({ limit: 200 })) {
-  if (t.status === 'running' || t.status === 'pending') {
-    updateXsTask(t.id, { status: 'failed', error: '服务重启导致任务中断，请重新提交', stage_detail: '已中断' });
+  if (t.status === 'running' || t.status === 'pending' || t.status === 'queued') {
+    updateXsTask(t.id, { status: 'queued', error: '', stage_detail: '重启恢复：重新入队' });
+    setTimeout(() => { try { xsEnqueue(t.id); } catch { } }, 2000);
+    console.log(`[xs] 重启恢复：${t.id} 重新入队`);
   }
 }
 
@@ -1119,6 +1121,16 @@ route('GET', /^\/api\/xs\/tasks\/([\w-]+)$/, m => {
   // 预览只回前 50 条 KB 的相似问（完整内容走下载）
   if (t.result?.items?.length > 50) t.result.preview = t.result.items.slice(0, 50);
   return ok(t);
+});
+
+// 重跑（failed/任意非 running 任务）：保留 kb.json 与已落盘批次，只补缺口
+route('POST', /^\/api\/xs\/tasks\/([\w-]+)\/rerun$/, m => {
+  const t = getXsTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  if (t.status === 'running') return bad('任务正在执行中');
+  updateXsTask(m[1], { status: 'queued', error: '', stage_detail: '重新入队（复用已完成批次）' });
+  setTimeout(() => { try { xsEnqueue(m[1]); } catch (e) { console.error('[xs rerun]', e); } }, 30);
+  return ok({ rerun: m[1] });
 });
 
 // 下载交付物（xlsx / tpl / txt）
