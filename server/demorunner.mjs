@@ -49,19 +49,28 @@ async function resolveTenant(task, log) {
   if (!wb) throw Object.assign(new Error('Chrome 未打开百应工作台（sh.planet.byai.com），请先登录'), { code: 'WB_LOGIN_NEEDED' });
   const p = await attach(wb);
   let name = task.tenant_name.trim();
-  // 支持直接填 companyId
   let cid = null, cname = '';
   const digits = name.match(/^\s*(\d{4,9})\s*$/);
   try {
     if (digits) {
-      const raw = await p.ev(`const r=await fetch('${WB}/bygw/api/boss/getCustomerList?searchKey=${digits[1]}&pageNum=1&pageSize=10',{credentials:'include'});return await r.text();`);
-      const j = JSON.parse(raw);
-      const list = j.data?.list || j.data || [];
-      const hit = (Array.isArray(list) ? list : []).find(x => String(x.companyId) === digits[1]);
-      if (hit) { cid = String(hit.companyId); cname = hit.companyName; }
+      // searchKey 只搜租户名、不认 ID；按 ID 查询时翻页遍历客户列表精确匹配 companyId
+      const raw = await p.ev(`
+        let all = [];
+        for (let pn = 1; pn <= 20; pn++) {
+          const r = await fetch('${WB}/bygw/api/boss/getCustomerList?pageNum=' + pn + '&pageSize=100', { credentials: 'include' });
+          const j = await r.json();
+          all = all.concat(j.data?.list || []);
+          if (!j.data || all.length >= (j.data.total || 0) || pn >= 20) break;
+        }
+        const hit = all.find(x => String(x.companyId) === ${JSON.stringify(digits[1])});
+        return hit ? JSON.stringify({ id: String(hit.companyId), name: hit.companyName }) : 'null';
+      `);
+      const hit = raw === 'null' ? null : JSON.parse(raw);
+      if (hit) { cid = hit.id; cname = hit.name; }
+      else throw new Error(`租户ID「${digits[1]}」不存在（已扫描全部客户列表），请确认 ID 或直接填租户名称`);
     }
     if (!cid) {
-      const raw = await p.ev(`const r=await fetch('${WB}/bygw/api/boss/getCustomerList?searchKey=' + encodeURIComponent(${JSON.stringify(name)}) + '&pageNum=1&pageSize=10',{credentials:'include'});return await r.text();`);
+      const raw = await p.ev(`const r=await fetch('${WB}/bygw/api/boss/getCustomerList?searchKey=' + encodeURIComponent(${JSON.stringify(name)}) + '&pageNum=1&pageSize=50',{credentials:'include'});return await r.text();`);
       const j = JSON.parse(raw);
       const list = j.data?.list || j.data || [];
       const arr = Array.isArray(list) ? list : [];

@@ -65,12 +65,12 @@ export default function DemoNew() {
 
       <form onSubmit={submit} className="card p-6 space-y-5">
         <div>
-          <label className="block text-sm font-medium mb-2">租户名称 <span className="text-destructive">*</span></label>
+          <label className="block text-sm font-medium mb-2">租户名称 / 租户ID <span className="text-destructive">*</span></label>
           <input value={tenantName} onChange={e => setTenantName(e.target.value)}
-            placeholder="填写客户中心中的租户名称（如 松江交警ai外呼），也可直接填租户ID"
+            placeholder="填租户名称（如 松江交警ai外呼）或直接填租户ID（如 67966），两种都支持"
             className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm" />
           <div className="text-xs text-muted-foreground mt-1.5">
-            可在 <a href="https://sh.planet.byai.com/byplanet/customer/manage" target="_blank" rel="noreferrer" className="underline">客户中心</a> 核对名称；名称重复时请附租户ID
+            可在 <a href="https://sh.planet.byai.com/byplanet/customer/manage" target="_blank" rel="noreferrer" className="underline">客户中心</a> 核对名称与ID；名称有重名时建议直接填租户ID
           </div>
         </div>
 
