@@ -32,19 +32,21 @@ export default function SyNew() {
     setError('')
     setUpload(null)
     setFile(f)
+    if (f) doUpload(f)   // 选完即自动上传，避免漏点「上传并解析」导致开始按钮一直置灰
   }
 
-  const doUpload = async () => {
-    if (!file) return
+  const doUpload = async (fArg) => {
+    const f = fArg || file
+    if (!f) return
     setUploading(true); setError('')
     try {
       const fd = new FormData()
-      fd.append('file', file)
+      fd.append('file', f)
       const r = await apiFetch('/api/sy/upload', { method: 'POST', body: fd })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || '上传失败')
       // 上传即返回（只落盘原始文件）；解析在任务「通话记录导入」阶段进行，进度见执行结果页
-      setUpload({ uploadId: d.uploadId, status: 'received', calls: 0, name: file.name })
+      setUpload({ uploadId: d.uploadId, status: 'received', calls: 0, name: f.name })
     } catch (e) { setError(e.message); setUpload(null) }
     setUploading(false)
   }
@@ -130,11 +132,16 @@ export default function SyNew() {
               )}
             </div>
             {file && !upload && (
-              <button onClick={doUpload} disabled={uploading}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
-                {uploading ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
-                {uploading ? '解析中（大文件需数分钟）…' : '上传并解析'}
-              </button>
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                {uploading ? (
+                  <><Loader2 size={13} className="animate-spin" /> 正在接收文件…</>
+                ) : (
+                  <>
+                    <button onClick={() => doUpload()} className="underline hover:text-foreground">重新上传</button>
+                    <span>· 选完文件会自动上传，无需手动操作</span>
+                  </>
+                )}
+              </div>
             )}
             {upload && (
               <div className="flex items-center gap-2 text-sm text-success">
@@ -225,6 +232,13 @@ export default function SyNew() {
               {submitting ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}
               开始任务
             </button>
+            {!canSubmit && !submitting && (
+              <div className="text-xs text-warning-strong">
+                {!upload && '· 还差第一步：请选择通话记录文件（选完自动上传，等出现绿色「已接收」）'}
+                {upload && mode === 'bundle' && !bundle && !bundleUploading && '· 还差第二步：请在上方上传话术包 zip'}
+                {upload && mode === 'bundle' && bundleUploading && '· 话术包识别中，请稍候…'}
+              </div>
+            )}
           </div>
         </>
       )}
