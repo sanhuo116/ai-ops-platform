@@ -11,6 +11,7 @@ import { chat, parseJSONLoose, parseJSONOuter } from './llm.mjs';
 import { getAoTask, updateAoTask, getAoRegression, updateAoRegression } from './aostore.mjs';
 import { generateAoReport, addAoReport } from './aoreports.mjs';
 import { designPersonaMatrix, buildSimulatorPrompt, scriptPersonaRounds, buildPersonaXlsx, mapPersonaToCase } from './aopersona.mjs';
+import { ensurePlanetSession, isSessionExpired } from './planetsession.mjs';
 
 const DATA = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data');
 export const AO_DIR = path.join(DATA, 'ao-tasks');
@@ -153,7 +154,16 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
       log('断点复用：baseline/ 已完整，跳过 export');
     } else {
       upd({ status: 'running', stage: 'export', stage_detail: '星球 CLI export 开发态配置…', progress: 8 });
-      const exp = py(['scripts/planet.py', 'export', botId, '--environment', 'dev', '--out', path.join(dir, 'baseline')], { timeoutMs: 600000 });
+      // 星球会话预检：失效自动从 Chrome 登录标签页自愈（cookie 过期高频故障前置拦截）
+      const sess = await ensurePlanetSession({ log });
+      if (!sess.ok) throw new Error('星球会话不可用：' + (sess.reason || '') + (sess.hint ? '——' + sess.hint : ''));
+      let exp = py(['scripts/planet.py', 'export', botId, '--environment', 'dev', '--out', path.join(dir, 'baseline')], { timeoutMs: 600000 });
+      // 预检通过但执行中会话被服务器判过期（竞态）→ 强制刷新后重试一次
+      if (exp.code !== 0 && isSessionExpired(exp.out)) {
+        log('export 报会话过期 → 强制刷新会话重试');
+        const fix = await ensurePlanetSession({ log, force: true });
+        if (fix.ok) exp = py(['scripts/planet.py', 'export', botId, '--environment', 'dev', '--out', path.join(dir, 'baseline')], { timeoutMs: 600000 });
+      }
       if (exp.code !== 0) throw new Error(/AUTH_REQUIRED/.test(exp.out) ? '星球会话已过期（AUTH_REQUIRED）：请到「扫码验证」页重新扫码授权' + ' :: ' + exp.out.slice(0, 120) : 'export 失败：' + exp.out.slice(0, 300));
       log(`配置基线完成 → baseline/`);
     }

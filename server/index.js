@@ -2,6 +2,7 @@
 import http from 'node:http';
 import { authorize, BASE } from './auth.mjs';
 import fs from 'node:fs';
+import { execSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -449,6 +450,21 @@ route('GET', /^\/api\/kw\/batches\/([\w-]+)\/export$/, (m, _b, _q, _req, _header
   }
 });
 
+// ============ 星球会话（扫码验证页：检查/自愈） ============
+import { ensurePlanetSession, planetSessionAlive, PLANET_STATE } from './planetsession.mjs';
+
+route('GET', /^\/api\/planet\/session$/, () => {
+  const st = planetSessionAlive();
+  return ok({ ...st, stateFile: PLANET_STATE, hasStateFile: fs.existsSync(PLANET_STATE) });
+});
+
+// 自愈：从本机 Chrome 已登录的星球标签页提取 cookie 写回（force=1 跳过首次校验）
+route('POST', /^\/api\/planet\/session\/repair$/, async (m, body, q) => {
+  const logs = [];
+  const r = await ensurePlanetSession({ log: msg => logs.push(msg), force: q.get('force') === '1' || body?.force === true });
+  return ok({ ...r, logs });
+});
+
 // ============ 垒土创建（AI生产 › 垒土创建） ============
 import { createLtTask, getLtTask, updateLtTask, listLtTasks } from './store.mjs';
 import { enqueueLt, ltRunnerBusy, LT_DIR } from './ltrunner.mjs';
@@ -640,9 +656,72 @@ route('GET', /^\/api\/sy\/upload\/([\w-]+)$/, m => {
   return ok(j);
 });
 
+// 话术包上传（与 botId 二选一）：zip 内含 manifest.json + bot_<id>/ 目录
+// 上传后从包内自动识别 botId，任务创建时跳过 CDP 导出，直接用该包做引擎构建
+const syBundleJobs = new Map();   // bId → {status, name, bots:[], botId}
+route('POST', /^\/api\/sy\/bundle$/, async (m, body, q, req, headers) => {
+  const ct = headers['content-type'] || '';
+  const bm = ct.match(/boundary=([^;]+)/);
+  if (!bm) return bad('需要 multipart/form-data');
+  const { file } = await parseMultipart(req, bm[1]);
+  if (!file) return bad('缺少文件字段 file');
+  if (path.extname(file.name).toLowerCase() !== '.zip') return bad('话术包必须是 .zip');
+  if (file.content.length > 500 * 1024 * 1024) return bad('话术包过大（上限 500MB）');
+  const bId = `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const zipPath = path.join(UPLOADS, `${bId}.zip`);
+  fs.writeFileSync(zipPath, file.content);
+  // 识别包内 bot：manifest.json 的 bot 字段 或 bot_<id>/ 目录名
+  let bots = [], err = '';
+  try {
+    const tmp = path.join(UPLOADS, `${bId}_peek`);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.mkdirSync(tmp, { recursive: true });
+    // 只解 manifest 与顶层目录名（不整包解压，避免大包拖慢请求）
+    try { execSync(`unzip -o -q ${JSON.stringify(zipPath)} manifest.json -d ${JSON.stringify(tmp)}`, { timeout: 60000 }); } catch { }
+    const mf = path.join(tmp, 'manifest.json');
+    if (fs.existsSync(mf)) {
+      try {
+        const j = JSON.parse(fs.readFileSync(mf, 'utf8'));
+        if (Array.isArray(j)) bots = [...new Set(j.map(x => String(x.bot || '')).filter(Boolean))];
+      } catch { }
+    }
+    if (!bots.length) {
+      const listing = execSync(`unzip -l ${JSON.stringify(zipPath)}`, { encoding: 'utf8', timeout: 60000 });
+      bots = [...new Set([...listing.matchAll(/bot_(\d+)\//g)].map(x => x[1]))];
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+    if (!bots.length) err = '话术包内未识别到 bot（既无 manifest.json 的 bot 字段，也无 bot_<id>/ 目录）';
+  } catch (e) { err = '话术包读取失败：' + String(e.message || e).slice(0, 120); }
+  syBundleJobs.set(bId, { status: err ? 'invalid' : 'received', name: file.name, bots, botId: bots[0] || '', error: err, size: file.content.length });
+  if (err) return bad(err);
+  return ok({ bundleId: bId, name: file.name, bots, botId: bots[0] });
+});
+
+// 话术包解析结果（前端二选一时展示包内 bot 列表）
+route('GET', /^\/api\/sy\/bundle\/([\w-]+)$/, m => {
+  const j = syBundleJobs.get(m[1]);
+  if (!j) return notFound('话术包不存在（服务重启后请重新上传）');
+  return ok(j);
+});
+
 route('POST', /^\/api\/sy\/tasks$/, (m, body) => {
-  const botId = String(body.botId || '').trim();
-  if (!/^\d+$/.test(botId)) return bad('botId 必须是数字');
+  let botId = String(body.botId || '').trim();
+  const bundleId = String(body.bundleId || '').trim();
+  // botId 与话术包二选一：传了话术包就跳过 CDP 导出，botId 从包内取
+  let bundlePath = '';
+  if (bundleId) {
+    const bj = syBundleJobs.get(bundleId);
+    if (!bj || bj.status === 'invalid') return bad('话术包无效或已过期，请重新上传');
+    bundlePath = path.join(UPLOADS, `${bundleId}.zip`);
+    if (!fs.existsSync(bundlePath)) return bad('话术包文件不存在，请重新上传');
+    if (body.botId && bj.bots.length && !bj.bots.includes(String(body.botId))) {
+      return bad(`botId ${body.botId} 不在话术包内（包含：${bj.bots.join('、')}）`);
+    }
+    botId = String(body.botId || bj.botId || '').trim();
+    if (!botId) return bad('话术包内无法确定 botId，请手动指定');
+  } else if (!/^\d+$/.test(botId)) {
+    return bad('请填写 botId，或上传话术包（二选一）');
+  }
   const upId = String(body.uploadId || '').trim();
   if (!/^u[\w-]+$/.test(upId)) return bad('uploadId 无效');
   // 找上传的原始文件（任意扩展名，解析在管线 import 阶段）
@@ -651,8 +730,12 @@ route('POST', /^\/api\/sy\/tasks$/, (m, body) => {
   const upSrc = path.join(UPLOADS, upFiles[0]);
   const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const params = { call_source: 'upload', uploadId: upId, uploadName: body.uploadName || upFiles[0] };
-  // 本地夹具模式（验收/离线）：referenceBundle = 已导出话术包 zip 绝对路径，跳过 CDP
-  if (body.referenceBundle && typeof body.referenceBundle === 'string') {
+  // 话术包已上传：作为本地夹具跳过 CDP 导出
+  if (bundlePath) {
+    params.referenceBundle = bundlePath;
+    params.bundleSource = 'upload';
+    params.bundleName = syBundleJobs.get(bundleId)?.name || path.basename(bundlePath);
+  } else if (body.referenceBundle && typeof body.referenceBundle === 'string') {
     if (!fs.existsSync(body.referenceBundle)) return bad('referenceBundle 文件不存在');
     params.referenceBundle = body.referenceBundle;
   }

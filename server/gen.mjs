@@ -369,7 +369,7 @@ export async function generateOne(q, { rounds = 4, retryHint = 1, log = () => { 
 
   // 第一段：意图 + 要素拆解 + 泛化 + 规避（最多 3 批：退化/格式不符/过少都换一批重来）
   let lists = null, srcErr = '';
-  for (let attempt = 1; attempt <= 3 && !lists; attempt++) {
+  for (let attempt = 1; attempt <= 5 && !lists; attempt++) {
     try {
       if (attempt > 1) await new Promise(r => setTimeout(r, 1000));
       const batchHint = attempt > 1 ? `\n【第 ${attempt} 次要求】上一批不合格（句式雷同或格式错误），这批必须句式多样、自然通顺、要素说法各异。` : '';

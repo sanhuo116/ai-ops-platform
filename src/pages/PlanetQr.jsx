@@ -3,7 +3,7 @@ import { apiFetch } from '../platform.js'
 // 复刻星球登录页机制：LarkSSOSDKWebQRCode 渲染二维码 → 扫码后 passport 回调本平台
 // /planet/qr/callback?code=xxx → 后端代理换 cookie 写入星球 CLI 会话 → 页面轮询状态自动确认
 import React, { useEffect, useRef, useState } from 'react'
-import { ShieldCheck, Loader2, CheckCircle2, XCircle, RefreshCw } from 'lucide-react'
+import { ShieldCheck, Loader2, CheckCircle2, XCircle, RefreshCw, Wrench } from 'lucide-react'
 
 const QR_SDK = 'https://lf-package-cn.feishucdn.com/obj/feishu-static/lark/passport/qrcode/LarkSSOSDKWebQRCode-1.0.3.js'
 
@@ -24,6 +24,8 @@ export default function PlanetQr() {
   const [phase, setPhase] = useState('loading') // loading | needscan | checking | ok | error
   const [msg, setMsg] = useState('')
   const [cfg, setCfg] = useState(null)
+  const [repairing, setRepairing] = useState(false)
+  const [repairMsg, setRepairMsg] = useState('')
 
   // 会话状态探测 + 轮询（扫码成功后 status.valid 变 true 即完成）
   useEffect(() => {
@@ -72,6 +74,22 @@ export default function PlanetQr() {
     }).catch(() => { })
   }, [])
 
+  // 一键修复：从本机 Chrome 已登录的星球标签页提取 cookie 写回 CLI 会话
+  const repair = async () => {
+    setRepairing(true); setRepairMsg('')
+    try {
+      const r = await apiFetch('/api/planet/session/repair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      const d = await r.json()
+      if (d.ok) {
+        setRepairMsg('修复成功：' + (d.logs || []).join('\n'))
+        setPhase('ok')
+      } else {
+        setRepairMsg('修复失败：' + (d.reason || '') + (d.hint ? '\n' + d.hint : '') + '\n' + (d.logs || []).join('\n'))
+      }
+    } catch (ex) { setRepairMsg(String(ex.message || ex)) }
+    setRepairing(false)
+  }
+
   const redo = () => {
     setPhase('loading'); setMsg('')
     // 强制重探测 + 重新渲染二维码
@@ -109,8 +127,22 @@ export default function PlanetQr() {
             <XCircle className="w-12 h-12 text-red-500 mx-auto" />
             <div className="font-semibold">状态检测异常</div>
             <div className="text-xs text-slate-400">{msg}</div>
-            <button onClick={redo} className="btn-ghost text-sm inline-flex items-center gap-1"><RefreshCw className="w-3.5 h-3.5" />重试</button>
+            <div className="flex items-center justify-center gap-2">
+              <button onClick={redo} className="btn-ghost text-sm inline-flex items-center gap-1"><RefreshCw className="w-3.5 h-3.5" />重试</button>
+              <button onClick={repair} disabled={repairing} className="btn-primary text-sm inline-flex items-center gap-1">
+                {repairing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wrench className="w-3.5 h-3.5" />}
+                从本机 Chrome 会话修复
+              </button>
+            </div>
+            {repairMsg && <div className="text-xs text-slate-500 whitespace-pre-wrap">{repairMsg}</div>}
           </div>
+        )}
+
+        {phase === 'needscan' && (
+          <button onClick={repair} disabled={repairing} className="btn-ghost text-xs inline-flex items-center gap-1">
+            {repairing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Wrench className="w-3 h-3" />}
+            本机 Chrome 已登录？一键修复会话
+          </button>
         )}
 
         {phase === 'needscan' && (

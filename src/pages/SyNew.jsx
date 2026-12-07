@@ -1,8 +1,8 @@
 import { apiFetch, appPath } from '../platform.js'
 // SyNew.jsx —— 私有化规则版话术优化 · 任务提交入口
-// 通话记录导入（zip/xlsx/csv/jsonl）+ botId 提交 → 任务执行（阶段+进度实时展示）
+// 通话记录导入（zip/xlsx/csv/jsonl）+ botId 或 话术包（二选一）→ 任务执行（阶段+进度实时展示）
 import { useState, useRef } from 'react'
-import { Upload, Play, Loader2, CheckCircle2, AlertCircle, Phone, Bot, FileArchive } from 'lucide-react'
+import { Upload, Play, Loader2, CheckCircle2, AlertCircle, Phone, Bot, FileArchive, Package, X } from 'lucide-react'
 
 const STAGES = [
   ['import', '通话记录导入'],
@@ -17,11 +17,16 @@ export default function SyNew() {
   const [file, setFile] = useState(null)
   const [uploading, setUploading] = useState(false)
   const [upload, setUpload] = useState(null)   // {uploadId, calls, turns, name}
+  const [mode, setMode] = useState('bot')          // 'bot' | 'bundle'
   const [botId, setBotId] = useState('')
+  const [bundleFile, setBundleFile] = useState(null)
+  const [bundleUploading, setBundleUploading] = useState(false)
+  const [bundle, setBundle] = useState(null)       // {bundleId, name, bots, botId}
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [taskId, setTaskId] = useState('')
   const fileRef = useRef(null)
+  const bundleRef = useRef(null)
 
   const pickFile = f => {
     setError('')
@@ -44,13 +49,33 @@ export default function SyNew() {
     setUploading(false)
   }
 
+  const doBundleUpload = async f => {
+    if (!f) return
+    setBundleFile(f); setBundleUploading(true); setError(''); setBundle(null)
+    try {
+      const fd = new FormData()
+      fd.append('file', f)
+      const r = await apiFetch('/api/sy/bundle', { method: 'POST', body: fd })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || '话术包上传失败')
+      setBundle(d)
+    } catch (e) { setError(e.message); setBundleFile(null) }
+    setBundleUploading(false)
+  }
+
+  // 二选一：botId 模式需填 ID；话术包模式需上传成功
+  const canSubmit = !!upload && (mode === 'bot' ? !!botId : !!bundle?.bundleId)
+
   const submit = async () => {
-    if (!upload || !botId) return
+    if (!canSubmit) return
     setSubmitting(true); setError('')
     try {
+      const payload = mode === 'bot'
+        ? { botId, uploadId: upload.uploadId, uploadName: upload.name }
+        : { bundleId: bundle.bundleId, botId: bundle.botId, uploadId: upload.uploadId, uploadName: upload.name }
       const r = await apiFetch('/api/sy/tasks', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ botId, uploadId: upload.uploadId, uploadName: upload.name }),
+        body: JSON.stringify(payload),
       })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || '提交失败')
@@ -64,7 +89,7 @@ export default function SyNew() {
       <div className="page-header">
         <div className="eyebrow">Private Rule Optimizer</div>
         <h1>私有化规则版话术优化 · 任务提交</h1>
-        <p className="sub">上传通话记录（zip/xlsx/jsonl）+ botId：自动完成 话术包导出 → 引擎构建 → 全量巡检 → 正则优化回归 → 四件套交付</p>
+        <p className="sub">上传通话记录（zip/xlsx/jsonl）+ 话术来源（botId 在线导出 或 直接上传话术包，二选一）：自动完成 引擎构建 → 全量巡检 → 正则优化回归 → 四件套交付</p>
       </div>
 
       {taskId ? (
@@ -119,19 +144,66 @@ export default function SyNew() {
             )}
           </div>
 
-          {/* botId 提交 */}
+          {/* 第二步：botId / 话术包 二选一 */}
           <div className="card p-5 space-y-4">
             <div className="flex items-center gap-2 font-medium">
-              <Bot size={16} className="text-primary" /> 第二步：botId 提交
+              <Bot size={16} className="text-primary" /> 第二步：话术来源（botId 或 话术包，二选一）
             </div>
-            <input value={botId} onChange={e => setBotId(e.target.value.replace(/\D/g, ''))}
-              placeholder="如 2927710（规则版话术 bot）"
-              className="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm mono focus:outline-none focus:ring-2 focus:ring-primary/30" />
-            <div className="text-xs text-muted-foreground space-y-1">
-              <div>· 话术包导出：优先本机 Chrome（CDP 9222）已登录的 sh.planet.byai.com 页签在线导出；不可用时可用本地夹具（referenceBundle 参数）</div>
-              <div>· 正则改动仅产出本地清单与建议，写入平台（updateTree）需另行明确授权</div>
+            <div className="flex gap-2">
+              <button onClick={() => setMode('bot')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm border transition ${mode === 'bot' ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border text-muted-foreground hover:bg-secondary/50'}`}>
+                <Bot size={14} /> 填 botId
+              </button>
+              <button onClick={() => setMode('bundle')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm border transition ${mode === 'bundle' ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border text-muted-foreground hover:bg-secondary/50'}`}>
+                <Package size={14} /> 上传话术包
+              </button>
             </div>
-            <button onClick={submit} disabled={!upload || !botId || submitting}
+
+            {mode === 'bot' ? (
+              <div className="space-y-2">
+                <input value={botId} onChange={e => setBotId(e.target.value.replace(/\D/g, ''))}
+                  placeholder="如 2927710（规则版话术 bot）"
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm mono focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                <div className="text-xs text-muted-foreground">
+                  话术包导出：本机 Chrome（CDP 9222）已登录的 sh.planet.byai.com 页签在线导出
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div onClick={() => bundleRef.current?.click()}
+                  className="border-2 border-dashed border-border rounded-xl p-6 text-center cursor-pointer hover:bg-secondary/50 transition">
+                  <input ref={bundleRef} type="file" className="hidden" accept=".zip"
+                    onChange={e => doBundleUpload(e.target.files?.[0])} />
+                  {bundleUploading ? (
+                    <div className="flex flex-col items-center gap-2 text-sm text-muted-foreground">
+                      <Loader2 size={20} className="animate-spin" /> 识别话术包内 bot…
+                    </div>
+                  ) : bundle ? (
+                    <div className="flex items-center justify-center gap-2 text-sm">
+                      <CheckCircle2 size={16} className="text-success" />
+                      <span className="font-medium">{bundle.name}</span>
+                      <span className="text-muted-foreground">· 包内 bot：{bundle.bots.join('、')}</span>
+                      <button onClick={e => { e.stopPropagation(); setBundle(null); setBundleFile(null); if (bundleRef.current) bundleRef.current.value = '' }}
+                        className="text-muted-foreground hover:text-destructive"><X size={14} /></button>
+                    </div>
+                  ) : (
+                    <div>
+                      <div className="text-sm text-muted-foreground">点击选择话术包 zip（由 huashubao 技能 / 平台导出）</div>
+                      <div className="text-xs text-muted-foreground mt-1">自动识别包内 botId，跳过 CDP 在线导出</div>
+                    </div>
+                  )}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  · 包内含多个 bot 时默认取第一个，其余 bot 可后续单独建任务
+                </div>
+              </div>
+            )}
+
+            <div className="text-xs text-muted-foreground">
+              · 正则改动仅产出本地清单与建议，写入平台（updateTree）需另行明确授权
+            </div>
+            <button onClick={submit} disabled={!canSubmit || submitting}
               className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
               {submitting ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}
               开始任务
