@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { updateZjTask, getZjTask } from './zjstore.mjs';
+import { resolveCompanyId } from './companyresolve.mjs';
 import { buildScenario, runZjInspect, collectIssues } from './zjengine.mjs';
 import { pushZjTaskReportToGroup, loadZjConfig } from './zjnotify.mjs';
 import { exportBotBundle } from './sybundle.mjs';
@@ -80,8 +81,15 @@ async function stageFetch(taskId, task, io) {
     return head;
   }
   // DLC 取数口径与 saas 巡检一致（外呼/呼入），额外取 start_time 按天分组
-  const companyId = task.params?.companyId;
-  if (!companyId) throw new Error('任务缺少 companyId（数据租户号），无法取数');
+  let companyId = task.params?.companyId;
+  if (!companyId) {
+    // 用户只填 botId 时自动解析（planet identity 反查，带缓存）
+    try {
+      companyId = resolveCompanyId(task.bot_id, { log: msg => log5(io, taskId, msg) }).companyId;
+    } catch (e) {
+      throw new Error('任务缺少 companyId（数据租户号）且自动解析失败：' + String(e.message || e).slice(0, 120));
+    }
+  }
   const days = task.params?.days ?? 7;
   const fmt = d => d.toISOString().slice(0, 10).replace(/-/g, '');
   const dtFrom = fmt(new Date(Date.now() - days * 86400e3));

@@ -189,7 +189,7 @@ function NewTask({ onDone }) {
         </label>
         <label className="block">
           <span className="text-sm font-medium">数据租户 company_id</span>
-          <input value={companyId} onChange={e => setCompanyId(e.target.value)} placeholder="如 90867（线上取数必填）"
+          <input value={companyId} onChange={e => setCompanyId(e.target.value)} placeholder="留空自动按 botId 解析（如 90867）"
             className="mt-1 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
         </label>
         <label className="block">

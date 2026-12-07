@@ -157,9 +157,11 @@ export async function exportBotBundle(taskId, task, log) {
   // ---- 本地夹具模式 ----
   if (task.params && task.params.referenceBundle && fs.existsSync(task.params.referenceBundle)) {
     const zip = task.params.referenceBundle;
-    // 原生导出包兼容：先转换成标准布局再走夹具路径
     let nativeBotId = null;
-    if (isNativeExport(path.join(path.dirname(zip), '..'), zip)) {
+    // bundle 目录已存在（上轮任务已导出/转换过）则直接复用——rerun 不覆盖已就绪的包
+    if (fs.existsSync(path.join(bundleDir, 'manifest.json'))) {
+      log(`复用任务目录已有话术包（${path.basename(bundleDir)}）`);
+    } else if (isNativeExport(path.join(path.dirname(zip), '..'), zip)) {
       const cv = convertNativeExport(zip, bundleDir, log);
       nativeBotId = cv.botId;
       log(`场景名：${cv.sceneName || '（未知）'}`);

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { updateTask, clearOptimizations, addOptimization, db } from './store.mjs';
+import { resolveCompanyId } from './companyresolve.mjs';
 import { parseBundle, parseKb, findDeadKb, auditTree, auditKb, buildOptimizations } from './stages/audit.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -468,8 +469,17 @@ export async function stageFetch(taskId, task) {
     };
   }
 
-  const companyId = task.company_id || task.params?.companyId;
-  if (!companyId) throw new Error('任务缺少 company_id（数据租户号），无法取数');
+  let companyId = task.company_id || task.params?.companyId;
+  if (!companyId) {
+    // 用户只填 botId 时自动解析（planet identity 反查，带缓存）
+    try {
+      const r = resolveCompanyId(task.bot_id, { log: msg => updateTask(taskId, { stage_detail: msg }) });
+      companyId = r.companyId;
+      updateTask(taskId, { company_id: companyId });
+    } catch (e) {
+      throw new Error('任务缺少 company_id（数据租户号）且自动解析失败：' + String(e.message || e).slice(0, 120));
+    }
+  }
 
   const days = task.params?.days ?? 30;
   const fmt = d => d.toISOString().slice(0, 10).replace(/-/g, '');

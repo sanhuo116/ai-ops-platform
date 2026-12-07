@@ -1004,8 +1004,8 @@ route('POST', /^\/api\/zj\/tasks$/, async (m, body) => {
     params.uploadFile = path.join(UPLOADS, upFiles[0]);
     params.uploadName = body.uploadName || upFiles[0];
   } else {
-    if (!body.companyId || !/^\d+$/.test(String(body.companyId).trim())) return bad('平台取数需要 companyId（数据租户号）');
-    params.companyId = String(body.companyId).trim();
+    // companyId 可选：不填则任务执行时从 planet（identity 接口）按 botId 自动解析
+    if (body.companyId && /^\d+$/.test(String(body.companyId).trim())) params.companyId = String(body.companyId).trim();
   }
   const id = `z${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   createZjTask(id, botId, params, req.user?.name || '');
