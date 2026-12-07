@@ -981,7 +981,7 @@ route('POST', /^\/api\/zj\/upload$/, async (m, body, q, req, headers) => {
 });
 
 // 提交质检任务
-route('POST', /^\/api\/zj\/tasks$/, async (m, body) => {
+route('POST', /^\/api\/zj\/tasks$/, async (m, body, _q, req) => {
   const botId = String(body.botId || '').trim();
   if (!/^\d+$/.test(botId)) return bad('botId 必须是数字');
   // 大模型 Agent 边界门禁：规则版 bot 拦截并引导（质检仅针对大模型 Agent）
