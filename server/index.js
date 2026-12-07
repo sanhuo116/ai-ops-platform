@@ -32,6 +32,17 @@ try {
 const resumed = resumeAll();
 if (resumed) console.log(`[kw] 启动恢复：${resumed} 个未完成任务已重新入队`);
 
+// Agent-demo 启动恢复：进程被 kill / 崩溃时残留的 queued|running 任务重新入队执行
+// （此前无此机制，重启后任务永久卡在 running 并被前端展示为失败）
+try {
+  const stuck = listDemoTasks({ limit: 200 }).filter(t => t.status === 'queued' || t.status === 'running');
+  for (const t of stuck) {
+    updateDemoTask(t.id, { status: 'queued', stage_detail: '服务重启，任务自动恢复重跑…' });
+    setTimeout(() => runDemoTask(t.id, x => console.log(`[demo ${t.id}]`, x)).catch(() => { }), 2000);
+  }
+  if (stuck.length) console.log(`[demo] 启动恢复：${stuck.length} 个中断任务已重新入队`);
+} catch (e) { console.error('[demo revive]', e.message); }
+
 // ---------- 简易路由 ----------
 const routes = [];
 const route = (method, re, fn) => routes.push({ method, re, fn });
