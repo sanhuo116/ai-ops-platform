@@ -16,6 +16,11 @@ import { runDemoTask } from './demorunner.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, '..', 'dist');
+// locale 兜底：nohup 环境常无 LANG，macOS unzip 等子进程遇 UTF-8 文件名报 Illegal byte sequence
+for (const k of ['LANG', 'LC_ALL']) {
+  if (!process.env[k]) process.env[k] = 'en_US.UTF-8';
+}
+
 const PORT = Number(process.env.PORT || 8787);
 const TEMPLATE_BOT = 6411520;   // Agent-demo 默认模板 bot（10 段结构参考）
 
@@ -768,6 +773,28 @@ for (const t of listSyTasks({ limit: 200 })) {
 }
 
 route('GET', /^\/api\/sy\/tasks$/, (m, _b, q) => ok(listSyTasks({ limit: Math.min(200, Number(q.get('limit') || 100)) })));
+
+// 失败任务重跑：清空错误/结果，从头执行（参数不变）
+route('POST', /^\/api\/sy\/tasks\/([\w-]+)\/rerun$/, m => {
+  const t = getSyTask(m[1]);
+  if (!t) return notFound('任务不存在');
+  if (t.status === 'running') return bad('任务正在执行中');
+  const fsMod = fs;
+  const dir = path.join(process.cwd(), 'data', 'sy-tasks', t.id);
+  // 清掉上次运行的中间产物（保留 raw_upload 与 bundle——bundle 若已导出可复用）
+  for (const f of ['calls.jsonl', 'run.log']) {
+    try { fsMod.rmSync(path.join(dir, f), { force: true }); } catch { }
+  }
+  updateSyTask(t.id, { status: 'running', stage: 'import', stage_detail: '重新执行…', progress: 1, error: '', result: '' });
+  setTimeout(() => {
+    const taskFull = getSyTask(t.id);
+    runSyTask(t.id, taskFull, null).catch(e => {
+      console.error(`[sy ${t.id}] rerun failed:`, e);
+      updateSyTask(t.id, { status: 'failed', error: String(e.message || e).slice(0, 500) });
+    });
+  }, 50);
+  return ok({ id: t.id, rerun: true });
+});
 // 质检问题清单（分页；供「是否回归测试」选择）
 route('GET', /^\/api\/sy\/tasks\/([\w-]+)\/problems$/, (m, _b, q) => {
   const dir = path.join(SY_DIR, m[1]);

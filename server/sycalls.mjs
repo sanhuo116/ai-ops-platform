@@ -122,8 +122,46 @@ export function extractCallsZip(zipPath, destDir, log = () => { }) {
   fs.mkdirSync(destDir, { recursive: true });
   const files = [];
   if (/\.zip$/i.test(zipPath)) {
-    // unzip -o 覆盖解包（macOS 自带）
-    execSync(`unzip -o -q ${JSON.stringify(zipPath)} -d ${JSON.stringify(destDir)} -x "__MACOSX/*" "*.DS_Store"`, { timeout: 10 * 60 * 1000 });
+    // 解压用 Python zipfile：macOS 自带 unzip 在无 LANG 的进程环境（nohup）下遇 zip 内 UTF-8
+    // 中文文件名会报 "Illegal byte sequence" 整体失败；python zipfile 对编码免疫。
+    const script = `
+import sys, os, zipfile
+SRC, DST = sys.argv[1], sys.argv[2]
+z = zipfile.ZipFile(SRC)
+def fix(info):
+    n = info.filename
+    if info.flag_bits & 0x800:
+        return n
+    for enc in ('utf-8', 'gbk'):
+        try:
+            return n.encode('cp437').decode(enc)
+        except Exception:
+            pass
+    return n
+for info in z.infolist():
+    name = fix(info)
+    if name.startswith('__MACOSX/') or name.endswith('.DS_Store'):
+        continue
+    target = os.path.join(DST, name)
+    if name.endswith('/'):
+        os.makedirs(target, exist_ok=True)
+        continue
+    os.makedirs(os.path.dirname(target) or DST, exist_ok=True)
+    with z.open(info) as src, open(target, 'wb') as out:
+        while True:
+            b = src.read(1 << 20)
+            if not b:
+                break
+            out.write(b)
+print('ok')
+`;
+    const r = spawnSync(PY, ['-c', script, zipPath, destDir], { encoding: 'utf8', timeout: 20 * 60 * 1000 });
+    if (r.status !== 0) {
+      // 兜底：unzip + 强制 UTF-8 locale（规避 Illegal byte sequence）
+      log(`  Python 解包失败（${String(r.stderr || '').slice(0, 120)}），改用 unzip + UTF-8 locale`);
+      execSync(`unzip -o -q ${JSON.stringify(zipPath)} -d ${JSON.stringify(destDir)} -x "__MACOSX/*" "*.DS_Store"`,
+        { timeout: 20 * 60 * 1000, env: { ...process.env, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } });
+    }
     const walk = d => {
       for (const f of fs.readdirSync(d)) {
         const p = path.join(d, f);
