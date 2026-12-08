@@ -81,8 +81,8 @@ export async function cdpPlanetStatus() {
               clearTimeout(to);
               const txt = (m.result?.result?.value || '');
               let wall = null;
-              if (/拖动下方拼图完成验证|安全验证/.test(txt)) wall = 'captcha';
-              else if (/扫码登录|密码登录|请登录|账号登录/.test(txt)) wall = 'login';
+              // 滑块验证常在后台页签出现，不影响页签内 fetch 调用（实测 API 正常）→ 不算阻断
+              if (/扫码登录|密码登录|请登录|账号登录|login-loading/.test(txt)) wall = 'login';
               resolve({ id: t.id, url: t.url, title: t.title, wall, snippet: txt.slice(0, 100) });
               try { ws.close(); } catch { }
             }
@@ -134,8 +134,6 @@ export async function ensurePlanetOrNotify(context = '') {
   lines.push(`问题：${st.msg}`);
   if (st.kind === 'no_tab') {
     lines.push(`操作：请在 Chrome 打开 https://sh.planet.byai.com/byplanet/customer/manage 并完成登录（或用手机飞书扫码登录）`);
-  } else if (st.kind === 'captcha') {
-    lines.push(`操作：请在 Chrome 中完成该页签的安全验证（拖动滑块拼图）`);
   } else if (st.kind === 'login') {
     lines.push(`操作：请在 Chrome 中完成星球登录（飞书扫码或账密）`);
   } else if (st.kind === 'no_cdp') {
@@ -145,7 +143,7 @@ export async function ensurePlanetOrNotify(context = '') {
   }
   lines.push(`—— 平台自动通知（${new Date().toLocaleString('zh-CN')}）`);
 
-  // 截图辅助：captcha/login 墙直接发截图
+  // 截图辅助：登录墙直接发截图
   let shotFile = null;
   if (st.tab?.id) {
     const b64 = await cdpScreenshot(st.tab.id);
