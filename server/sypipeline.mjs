@@ -8,6 +8,7 @@ import { parseLeadXlsxToJsonl, extractCallsZip } from './sycalls.mjs';
 import { exportBotBundle, buildFlowTree } from './sybundle.mjs';
 import { auditFull } from './syaudit.mjs';
 import { clusterProblems, designCandidates, regression } from './syfix.mjs';
+import { notifyCredentialRequest } from './syauth.mjs';
 import { buildDeliverables } from './sydeliver.mjs';
 import { updateSyTask, getSyTask } from './store.mjs';
 
@@ -189,8 +190,13 @@ export async function runSyTask(taskId, task, io) {
     log(`任务完成：采纳 ${del.kept} 条正则改动，四件套就绪`);
   } catch (e) {
     console.error(`[sy ${taskId}] 失败:`, e);
-    updateSyTask(taskId, { status: 'failed', error: String(e.message || e).slice(0, 500) });
-    try { appendLog(taskId, 'FAILED: ' + String(e.message || e)); } catch { }
+    const msg = String(e.message || e);
+    updateSyTask(taskId, { status: 'failed', error: msg.slice(0, 500) });
+    try { appendLog(taskId, 'FAILED: ' + msg); } catch { }
+    // 认证类失败：给三火发具体需求（登录/账密）
+    if (/AUTH_REQUIRED|未找到已登录|CDP 9222 不可达|登录态失效/.test(msg)) {
+      try { notifyCredentialRequest('星球平台重新登录（Chrome 打开 sh.planet.byai.com 完成飞书扫码）', `sy 任务 ${taskId}`); } catch { }
+    }
   }
 }
 

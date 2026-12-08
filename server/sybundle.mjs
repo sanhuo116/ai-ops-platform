@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
+import { ensurePlanetOrNotify, notifyCredentialRequest } from './syauth.mjs';
 
 const norm = s => (s || '')
   .replace(/[（(]\s*停顿\s*\d+\s*[sS秒]?\s*[）)]/g, '')
@@ -14,11 +15,24 @@ const norm = s => (s || '')
 
 // CDP 直连：找到 planet 页签并注入 fetch 抓手（复用 huashubao 技能通道，无 MCP 依赖）
 export async function cdpPlanetFetch(paths, log = () => { }) {
-  const listRes = await fetch('http://127.0.0.1:9222/json/list');
-  if (!listRes.ok) throw new Error('CDP 9222 不可达：请先启动本机 Chrome（--remote-debugging-port=9222）');
+  let listRes;
+  try { listRes = await fetch('http://127.0.0.1:9222/json/list'); }
+  catch {
+    // 新电脑/未启动调试端口 → 自动飞书通知三火
+    await ensurePlanetOrNotify('话术包导出·CDP连接');
+    throw new Error('CDP 9222 不可达：已通过飞书通知三火处理（请启动 Chrome 并开启 --remote-debugging-port=9222）');
+  }
+  if (!listRes.ok) {
+    await ensurePlanetOrNotify('话术包导出·CDP连接');
+    throw new Error('CDP 9222 不可达：已通过飞书通知三火处理');
+  }
   const tabs = await listRes.json();
   const tab = tabs.find(t => t.type === 'page' && (t.url || '').includes('sh.planet.byai.com'));
-  if (!tab) throw new Error('未找到已登录的 sh.planet.byai.com 页签：请在 Chrome 中打开任一 bot 编辑页并登录');
+  if (!tab) {
+    // 无 planet 页签 → 通知三火打开并登录
+    await ensurePlanetOrNotify('话术包导出·缺少星球页签');
+    throw new Error('未找到已登录的 sh.planet.byai.com 页签：已通过飞书通知三火打开并登录');
+  }
   const ws = new WebSocket(tab.webSocketDebuggerUrl);
   let id = 0;
   const pend = new Map();
@@ -37,9 +51,17 @@ export async function cdpPlanetFetch(paths, log = () => { }) {
   try {
     const out = {};
     for (const p of paths) {
-      const v = await ev(`const res = await fetch('${p}', {credentials:'include'}); return await res.text();`);
-      let j = null; try { j = JSON.parse(v); } catch { }
-      out[p] = (j !== null && j !== undefined) ? j : { __raw: String(v).slice(0, 500) };
+      const v = await ev(`const res = await fetch('${p}', {credentials:'include'}); return JSON.stringify({status: res.status, body: await res.text()});`);
+      let rr = null; try { rr = JSON.parse(v); } catch { }
+      const status = rr?.status;
+      const txt = rr?.body ?? '';
+      // 登录态失效（401/403/返回登录页）→ 通知三火
+      if (status === 401 || status === 403 || /login-loading|passport|请登录|用户登录/.test(String(txt).slice(0, 300))) {
+        const st2 = await ensurePlanetOrNotify('平台请求登录态失效');
+        throw new Error(`AUTH_REQUIRED(${status})：星球登录态失效，${st2.notified ? '已通过飞书通知三火重新登录' : '需要重新登录星球'}`);
+      }
+      let j = null; try { j = JSON.parse(txt); } catch { }
+      out[p] = (j !== null && j !== undefined) ? j : { __raw: String(txt).slice(0, 500) };
     }
     return out;
   } finally {
