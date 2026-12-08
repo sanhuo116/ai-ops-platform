@@ -252,12 +252,17 @@ LLM 配置：provider `byai`，baseURL `https://model.indata.cc/v1`，模型 `de
 ```bash
 npm ci
 npm run build
-uv venv --python 3.11 "$HOME/Library/Application Support/aiops/venv"
-uv pip install --python "$HOME/Library/Application Support/aiops/venv/bin/python" -r skills/voiceagent-evidence-driven-optimizer/scripts/requirements.txt openpyxl python-docx xlrd pypdf
+uv venv --python 3.11 data/runtime/venv
+uv pip install --python data/runtime/venv/bin/python -r deploy/requirements.txt
 python3 deploy/install-launch-agent.py
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/cc.indata.spagent.aiops.plist"
 ```
 
 更新代码后运行 `npm run build` 和 `launchctl kickstart -k "gui/$(id -u)/cc.indata.spagent.aiops"`。服务日志位于 `~/Library/Logs/cc.indata.spagent.aiops/`。登录回归使用 `node --test tests/auth.test.mjs`。线上冒烟可检查 `/aiops/login` 返回 200、匿名请求 `/aiops/api/tasks` 返回 401，以及飞书登录后能回到原任务页面。
+
+通过 cc-connect 发布时，按 `AGENTS.md` 使用 `/Users/liupeng/.cc-connect/ai-ops-restart` 完成重启。
+报告与 DLC 取数运行时按 `AIOPS_PYTHON` → 项目 `data/runtime/venv` → 旧 `DSH_PYTHON` → `python3` 选择解释器，兼容现有 LaunchAgent。
+四类报告和正则种子库随仓库分发；巡检和质检取数优先使用已有 `data-sanhuo`，缺失时使用内置 `qushu-xunjian`，凭据仍来自系统凭据库。
+`GET /aiops/api/env/check`（需登录）检查技能、种子、Python 依赖与外部登录/凭据；依赖安装后可运行 `node --test tests/report-runtime.test.mjs`，在临时数据库中用合成输入验证四类报告，不写业务任务。
 
 首次部署可以空库启动。SaaS 规则巡检依赖原环境导出的 `data/seed/regexlib.json`，补齐后重启即可导入。巡检报告、Agent 质检及 DLC 取数另需相应执行器和业务凭据。

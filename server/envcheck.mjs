@@ -9,7 +9,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { skillDir, skillsStatus, REPO } from './skillpaths.mjs';
+import { skillDir, pythonBin, REPO } from './skillpaths.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -62,7 +62,7 @@ export async function checkSeed() {
 
 // DLC 凭据（只查是否存在，不读取明文）
 export function checkDlcCredentials() {
-  const py = process.env.DSH_PYTHON || 'python3';
+  const py = pythonBin();
   const script = skillDir('qushu-xunjian') && path.join(skillDir('qushu-xunjian'), 'scripts', 'keychain_credentials.py');
   if (!script) return { ok: false, detail: 'keychain_credentials.py 缺失' };
   const probe = `
@@ -70,16 +70,33 @@ import sys, json
 sys.path.insert(0, ${JSON.stringify(path.dirname(script))})
 try:
     import keychain_credentials as kc
-    sid = None
-    try: sid = kc.load_secret_id()
+    sid, key, uin = None, None, None
+    try: sid, key = kc.load_credentials()
     except Exception: pass
-    print(json.dumps({"ok": bool(sid), "has_secret_id": bool(sid)}))
+    try: uin = kc.load_uin()
+    except Exception: pass
+    print(json.dumps({"ok": bool(sid and key and uin), "has_secret_id": bool(sid), "has_secret_key": bool(key), "has_uin": bool(uin)}))
 except Exception as e:
     print(json.dumps({"ok": False, "detail": str(e)[:100]}))
 `;
   const r = spawnSync(py, ['-c', probe], { encoding: 'utf8', timeout: 30000 });
   const line = (r.stdout || '').split('\n').map(s => s.trim()).filter(l => l.startsWith('{')).pop();
   try { return JSON.parse(line); } catch { return { ok: false, detail: '凭据探测失败' }; }
+}
+
+export function checkPython() {
+  const modules = ['PIL', 'docx', 'openpyxl', 'requests', 'websockets', 'xlrd', 'pypdf'];
+  const probe = `
+import importlib, json
+missing = []
+for name in ${JSON.stringify(modules)}:
+    try: importlib.import_module(name)
+    except ImportError: missing.append(name)
+print(json.dumps({"ok": not missing, "missingModules": missing}))
+`;
+  const r = spawnSync(pythonBin(), ['-B', '-c', probe], { encoding: 'utf8', timeout: 30000 });
+  try { return { ...JSON.parse(r.stdout), executable: pythonBin() }; }
+  catch { return { ok: false, executable: pythonBin(), detail: 'Python 环境不可用或依赖检查失败' }; }
 }
 
 // 星球登录态（CDP 页签）
@@ -96,16 +113,18 @@ export async function envCheck() {
   const skills = checkSkills();
   const [seed, planet] = await Promise.all([checkSeed(), checkPlanet()]);
   const dlc = checkDlcCredentials();
+  const python = checkPython();
   return {
     skills,
     seed,
     dlc,
     planet,
+    python,
     db: { platform: fs.existsSync(path.join(__dirname, '..', 'data', 'platform.db')) },
     summary: {
       skillsOk: skills.filter(s => s.ok).length, skillsTotal: skills.length,
-      seedOk: seed.ok, dlcOk: dlc.ok, planetOk: planet.ok,
-      ready: skills.every(s => s.ok) && seed.ok,
+      seedOk: seed.ok, dlcOk: dlc.ok, planetOk: planet.ok, pythonOk: python.ok,
+      ready: skills.every(s => s.ok) && seed.ok && python.ok,
     },
   };
 }
@@ -119,7 +138,7 @@ export function exportResources(outZip) {
   if (!items.length) throw new Error('无可导出资源（skills/ 与 seed/ 均不存在）');
   const out = outZip || path.join(os.tmpdir(), `aiops-resources-${Date.now()}.zip`);
   // 用 python zipfile 保证中文文件名跨平台
-  const py = process.env.DSH_PYTHON || 'python3';
+  const py = pythonBin();
   const code = `
 import zipfile, os, sys
 root, out = sys.argv[1], sys.argv[2]

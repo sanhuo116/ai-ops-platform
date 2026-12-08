@@ -8,7 +8,9 @@ root = Path(__file__).resolve().parents[1]
 home = Path.home()
 label = "cc.indata.spagent.aiops"
 logs = home / "Library/Logs" / label
-python = home / "Library/Application Support/aiops/venv/bin/python"
+python = root / "data/runtime/venv/bin/python"
+if not python.is_file():
+    python = home / "Library/Application Support/aiops/venv/bin/python"
 node = shutil.which("node")
 if not (node and python.is_file() and (root / "dist/index.html").is_file()):
     raise SystemExit("请先构建前端并创建 AI Ops 的 Python 环境")

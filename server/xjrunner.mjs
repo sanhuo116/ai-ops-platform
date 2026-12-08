@@ -20,7 +20,7 @@ const XJ_FETCH_JOBS = new Map();
 
 // 场景 → 执行器。当前已有真实 skill 的场景走对应生成器；
 // 暂无 skill 的场景保留扩展点，登记失败原因后置为 failed。
-import { skillFile } from './skillpaths.mjs';
+import { skillFile, pythonBin } from './skillpaths.mjs';
 const EXECUTORS = {
   'saas-xunjian-tongyong': {
     kind: 'python',
@@ -226,7 +226,7 @@ export async function runRequest(id, log = () => { }) {
 
   try {
     const exec = TEMPLATE_EXEC[rec.template_id];
-    if (!exec || !EXECUTORS[exec.skill]) {
+    if (!exec || !EXECUTORS[exec.skill]?.script) {
       throw new Error(`模板 ${rec.template_id}（${rec.skill}）尚未接入执行器，暂时无法生成报告`);
     }
 
@@ -242,7 +242,7 @@ export async function runRequest(id, log = () => { }) {
       updateRequest(id, { stage: 'fetching' });
       const qushuScript = process.env.QUSHU_XUNJIAN_SCRIPT
         || skillFile('qushu-xunjian', 'scripts/fetch_outbound.py');
-      if (!fs.existsSync(qushuScript)) throw new Error(`取数脚本不存在：${qushuScript}`);
+      if (!qushuScript || !fs.existsSync(qushuScript)) throw new Error('巡检取数执行器缺失，请部署 skills/qushu-xunjian');
       const outDir = path.join(XJ_DATA_DIR, 'fetch', id);
       fs.mkdirSync(outDir, { recursive: true });
       const existed = fs.readdirSync(outDir).filter(f => f.endsWith('.xlsx'));
@@ -256,7 +256,7 @@ export async function runRequest(id, log = () => { }) {
           XJ_FETCH_JOBS.set(id, new Promise((resolve) => {
             const logFd0 = fs.openSync(path.join(runDir, 'runner.log'), 'a');
             fs.writeSync(logFd0, `[fetch] python3 ${qushuScript} --tenants ${tenantId} --period ${periodYm}\n`);
-            const child = spawn('python3', [qushuScript, '--tenants', tenantId, '--period', periodYm, '--out-dir', outDir],
+            const child = spawn(pythonBin(), [qushuScript, '--tenants', tenantId, '--period', periodYm, '--out-dir', outDir],
               { stdio: ['ignore', logFd0, logFd0] });
             child.on('error', (e) => { fs.writeSync(logFd0, `[fetch-spawn-error] ${e.message}\n`); resolve(-1); });
             child.on('close', (c) => { fs.closeSync(logFd0); resolve(c ?? -1); });
@@ -291,7 +291,7 @@ export async function runRequest(id, log = () => { }) {
     writeLog(`[cmd] python3 ${runArgs.join(' ')}`);
 
     const code = await new Promise((resolve) => {
-      const child = spawn('python3', runArgs, { stdio: ['ignore', logFd, logFd] });
+      const child = spawn(pythonBin(), runArgs, { stdio: ['ignore', logFd, logFd] });
       child.on('error', (e) => { writeLog(`[spawn-error] ${e.message}`); resolve(-1); });
       child.on('close', (c) => resolve(c ?? -1));
     });

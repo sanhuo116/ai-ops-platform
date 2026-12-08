@@ -7,13 +7,14 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { updateZjTask, getZjTask } from './zjstore.mjs';
 import { resolveCompanyId } from './companyresolve.mjs';
+import { dlcSkillDir, pythonBin } from './skillpaths.mjs';
 import { buildScenario, runZjInspect, collectIssues } from './zjengine.mjs';
 import { pushZjTaskReportToGroup, loadZjConfig } from './zjnotify.mjs';
 import { exportBotBundle } from './sybundle.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ZJ_DIR = path.join(__dirname, '..', 'data', 'zj-tasks');
-const SANHUO = path.join(process.env.HOME, '.agents', 'skills', 'data-sanhuo');
+const SANHUO = dlcSkillDir();
 const T_OUT = 'DataLakeCatalog.byai_bigdata.dwd_call_call_instance_sh_di';
 const T_IN_LOG = 'DataLakeCatalog.byai_bigdata.dwd_call_byrobotprod_inbound_instance_log_di';
 const T_IN_INST = 'DataLakeCatalog.byai_bigdata.dwd_call_inbound_instance_sh_di';
@@ -26,10 +27,11 @@ const log5 = (io, id, m) => io?.log?.(`[zj ${id}] ${m}`);
 
 // ---------------- DLC 取数（复用 data-sanhuo 口径） ----------------
 function dlcQuery(sql, tables) {
+  if (!SANHUO) throw new Error('DLC 取数执行器缺失，请部署 skills/qushu-xunjian');
   const args = ['scripts/tencent_query.py', '--config', 'references/config.json',
     '--operation', 'submit', '--credentials-keychain', '--sql', sql];
   for (const t of tables) args.push('--authorized-table', t);
-  const r = spawnSync('python3', args, { cwd: SANHUO, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024, timeout: 10 * 60 * 1000 });
+  const r = spawnSync(pythonBin(), args, { cwd: SANHUO, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024, timeout: 10 * 60 * 1000 });
   if (r.status !== 0) throw new Error(`DLC 取数失败：${(r.stderr || r.stdout || '').slice(0, 500)}`);
   let d;
   try { d = JSON.parse(r.stdout); } catch { throw new Error(`DLC 返回非 JSON：${(r.stdout || '').slice(0, 300)}`); }

@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { updateTask, clearOptimizations, addOptimization, db } from './store.mjs';
 import { resolveCompanyId } from './companyresolve.mjs';
+import { dlcSkillDir, pythonBin } from './skillpaths.mjs';
 import { parseBundle, parseKb, findDeadKb, auditTree, auditKb, buildOptimizations } from './stages/audit.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -417,16 +418,17 @@ export async function stageExport(taskId, task, log = () => { }) {
 }
 
 // ---------------- 通话取数（data-sanhuo 口径，DLC 只读） ----------------
-const SANHUO = path.join(process.env.HOME, '.agents', 'skills', 'data-sanhuo');
+const SANHUO = dlcSkillDir();
 const T_OUT = 'DataLakeCatalog.byai_bigdata.dwd_call_call_instance_sh_di';
 const T_IN_LOG = 'DataLakeCatalog.byai_bigdata.dwd_call_byrobotprod_inbound_instance_log_di';
 const T_IN_INST = 'DataLakeCatalog.byai_bigdata.dwd_call_inbound_instance_sh_di';
 
 function dlcQuery(sql, tables) {
+  if (!SANHUO) throw new Error('DLC 取数执行器缺失，请部署 skills/qushu-xunjian');
   const args = ['scripts/tencent_query.py', '--config', 'references/config.json',
     '--operation', 'submit', '--credentials-keychain', '--sql', sql];
   for (const t of tables) args.push('--authorized-table', t);
-  const r = spawnSync('python3', args, { cwd: SANHUO, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
+  const r = spawnSync(pythonBin(), args, { cwd: SANHUO, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
   if (r.status !== 0) throw new Error(`DLC 取数失败：${(r.stderr || r.stdout || '').slice(0, 500)}`);
   let d;
   try { d = JSON.parse(r.stdout); } catch { throw new Error(`DLC 返回非 JSON：${(r.stdout || '').slice(0, 300)}`); }
@@ -453,10 +455,10 @@ export function loadUploadedCalls(taskId) {
 
 export async function stageFetch(taskId, task) {
   updateTask(taskId, { stage: 'fetch', stage_detail: '检查取数凭据…', progress: 68 });
-  if (!fs.existsSync(path.join(SANHUO, 'scripts', 'tencent_query.py')))
-    throw new Error('未找到 data-sanhuo 取数脚本（~/.agents/skills/data-sanhuo）');
+  if (!SANHUO || !fs.existsSync(path.join(SANHUO, 'scripts', 'tencent_query.py')))
+    throw new Error('DLC 取数执行器缺失，请部署 skills/qushu-xunjian');
 
-  const chk = spawnSync('python3', [path.join(SANHUO, 'scripts', 'keychain_credentials.py'), 'check'], { encoding: 'utf8' });
+  const chk = spawnSync(pythonBin(), [path.join(SANHUO, 'scripts', 'keychain_credentials.py'), 'check'], { encoding: 'utf8' });
   if (/凭证未录入/.test((chk.stdout || '') + (chk.stderr || ''))) {
     return {
       ok: false, skipped: true,
