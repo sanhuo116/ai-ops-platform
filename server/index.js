@@ -1830,3 +1830,29 @@ route('POST', /^\/api\/gd\/orders\/([\w-]+)\/notify-done$/, m => {
   const okN = notifyOrderDone(o, '（手动触发）');
   return ok({ notified: okN });
 });
+
+// ============ 环境自检与迁移资源（envcheck） ============
+import { envCheck, exportResources, importSeed, exportSeed } from './envcheck.mjs';
+
+route('GET', /^\/api\/env\/check$/, async () => ok(await envCheck()));
+
+route('GET', /^\/api\/env\/export$/, (m, _b, _q, _req, _headers, res) => {
+  try {
+    const { path: zipPath, size } = exportResources();
+    const buf = fs.readFileSync(zipPath);
+    fs.unlinkSync(zipPath);
+    res.writeHead(200, {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="aiops-resources-${Date.now()}.zip"`,
+    });
+    res.end(buf);
+  } catch (e) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: String(e.message || e) })); }
+});
+
+route('POST', /^\/api\/env\/seed-import$/, async () => {
+  try { return ok(await importSeed()); } catch (e) { return bad(String(e.message || e)); }
+});
+
+route('POST', /^\/api\/env\/seed-export$/, async (m, body) => {
+  try { return ok(await exportSeed(body?.outFile)); } catch (e) { return bad(String(e.message || e)); }
+});

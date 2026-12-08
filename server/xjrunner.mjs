@@ -20,26 +20,26 @@ const XJ_FETCH_JOBS = new Map();
 
 // 场景 → 执行器。当前已有真实 skill 的场景走对应生成器；
 // 暂无 skill 的场景保留扩展点，登记失败原因后置为 failed。
-const SKILLS_HOME = path.join(process.env.HOME || '', '.codex/skills');
+import { skillFile } from './skillpaths.mjs';
 const EXECUTORS = {
   'saas-xunjian-tongyong': {
     kind: 'python',
-    script: path.join(SKILLS_HOME, 'saas-xunjian-tongyong/scripts/generate_report.py'),
+    script: skillFile('saas-xunjian-tongyong', 'scripts/generate_report.py'),
     titleSuffix: 'AI外呼巡检报告',
   },
   'hangzhoushebao-report': {
     kind: 'python',
-    script: path.join(SKILLS_HOME, 'hangzhoushebao-report/scripts/generate_hangzhoushebao_report.py'),
+    script: skillFile('hangzhoushebao-report', 'scripts/generate_hangzhoushebao_report.py'),
     titleSuffix: '社保数据分析报告',
   },
   'yuhangshebao-report': {
     kind: 'python',
-    script: path.join(SKILLS_HOME, 'yuhangshebao-report/scripts/generate_yuhangshebao_report.py'),
+    script: skillFile('yuhangshebao-report', 'scripts/generate_yuhangshebao_report.py'),
     titleSuffix: '社保呼入巡检报告',
   },
   'chatbot-xjbg': {
     kind: 'python',
-    script: path.join(SKILLS_HOME, 'chatbot-xjbg/scripts/generate_text_project_report.py'),
+    script: skillFile('chatbot-xjbg', 'scripts/generate_text_project_report.py'),
     titleSuffix: 'AI巡检报告',
   },
 };
@@ -241,7 +241,7 @@ export async function runRequest(id, log = () => { }) {
     if (!callFile && tenantId && periodYm) {
       updateRequest(id, { stage: 'fetching' });
       const qushuScript = process.env.QUSHU_XUNJIAN_SCRIPT
-        || path.join(process.env.HOME || '', '.agents/skills/qushu-xunjian/scripts/fetch_outbound.py');
+        || skillFile('qushu-xunjian', 'scripts/fetch_outbound.py');
       if (!fs.existsSync(qushuScript)) throw new Error(`取数脚本不存在：${qushuScript}`);
       const outDir = path.join(XJ_DATA_DIR, 'fetch', id);
       fs.mkdirSync(outDir, { recursive: true });

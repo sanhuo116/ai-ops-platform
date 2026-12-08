@@ -1,0 +1,4 @@
+interface:
+  display_name: "杭州社保月报生成"
+  short_description: "Generate monthly Hangzhou social-security data reports"
+  default_prompt: "使用 $hangzhoushebao-report 根据上月DOCX模板和本月截图生成杭州社保月度数据报告。"

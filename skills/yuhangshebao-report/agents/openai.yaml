@@ -1,0 +1,7 @@
+interface:
+  display_name: "余杭社保巡检报告"
+  short_description: "生成余杭社保月度巡检报告与数据统计表"
+  default_prompt: "使用 $yuhangshebao-report 根据本月通话记录、知识库命中表和客户反馈生成余杭社保巡检报告。"
+
+policy:
+  allow_implicit_invocation: true

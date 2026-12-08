@@ -8,9 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 const HOME = process.env.HOME || '';
-const ZW_ENGINE = path.join(HOME, '.agents/skills/zhengze-shengcheng/scripts/gen-engine.mjs');
-export const LT_SKILL = path.join(HOME, '.agents/skills/leitu-branch-question');
-export const ZW_SKILL = path.join(HOME, '.agents/skills/zhengze-shengcheng');
+import { skillDir as _skillDir } from './skillpaths.mjs';
+const ZW_ENGINE = _skillDir('zhengze-shengcheng') && path.join(_skillDir('zhengze-shengcheng'), 'scripts/gen-engine.mjs');
+export const LT_SKILL = _skillDir('leitu-branch-question');
+export const ZW_SKILL = _skillDir('zhengze-shengcheng');
 const SCRIPTS = path.join(LT_SKILL, 'scripts');
 export const LT_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data', 'lt-tasks');
 

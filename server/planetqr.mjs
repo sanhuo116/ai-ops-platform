@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const ORIGIN = 'https://sh.planet.byai.com';
 const CLIENT_ID = 'cli_a6f7d833b67c5013';
@@ -19,7 +20,7 @@ export function planetQrAuthorizeUrl(redirectUri) {
 // 探测 planet 会话是否有效（跑 planet CLI 的轻量 identity 请求）
 export function planetSessionStatus() {
   const SKILL = process.env.VO_AGENT_SKILL_SCRIPTS
-    || '/Users/zhuyanzhu/Documents/deepseek-harness/default-workspace/.agents/skills/voiceagent-evidence-driven-optimizer/scripts';
+    || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'voiceagent-evidence-driven-optimizer', 'scripts');
   const PY = process.env.DSH_PYTHON || 'python3';
   const probe = `
 import sys, json

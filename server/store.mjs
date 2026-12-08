@@ -136,8 +136,13 @@ export function loadSeedLib() {
   const tx = db;
   const cntBr = tx.prepare("SELECT COUNT(*) c FROM regexlib WHERE kind='branch'").get().c;
   if (cntBr > 0) return { branches: cntBr, skipped: true };
-  const seedFile = path.join(DATA, 'seed', 'regexlib.json');
-  if (!fs.existsSync(seedFile)) return { missing: true };
+  // 种子库候选：data/seed（本机私有，可含最新数据）> 仓库 seed/（随 git 分发，去敏版）
+  const candidates = [
+    path.join(DATA, 'seed', 'regexlib.json'),
+    path.join(__dirname, '..', 'seed', 'regexlib.json'),
+  ];
+  const seedFile = candidates.find(f => fs.existsSync(f));
+  if (!seedFile) return { missing: true };
   const seed = JSON.parse(fs.readFileSync(seedFile, 'utf8'));
   const insLib = tx.prepare(
     'INSERT INTO regexlib (id,kind,name,label,scenes,status,kw_count,gmt_modified,updated_at) VALUES (?,?,?,?,?,?,?,?,?)');

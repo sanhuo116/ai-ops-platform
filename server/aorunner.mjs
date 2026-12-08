@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { getKey } from './llm.mjs';
 import { chat, parseJSONLoose, parseJSONOuter } from './llm.mjs';
@@ -20,7 +21,7 @@ fs.mkdirSync(AO_DIR, { recursive: true });
 fs.mkdirSync(AO_UPLOAD_DIR, { recursive: true });
 
 const SKILL = process.env.VO_AGENT_SKILL_DIR
-  || '/Users/zhuyanzhu/Documents/deepseek-harness/default-workspace/.agents/skills/voiceagent-evidence-driven-optimizer';
+  || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'voiceagent-evidence-driven-optimizer');
 const PY = process.env.DSH_PYTHON || 'python3';
 
 function py(args, { cwd = SKILL, timeoutMs = 600000 } = {}) {

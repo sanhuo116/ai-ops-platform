@@ -1,0 +1,4 @@
+interface:
+  display_name: "SaaS通用巡检报告"
+  short_description: "从通话记录生成客户巡检报告、统计图表与明确案例分析"
+  default_prompt: "使用 $saas-xunjian-tongyong 根据通话记录和客户模板生成一份明确、可交付的巡检报告。"
