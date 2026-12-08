@@ -35,6 +35,7 @@ for (const [col, ddl] of [
   ['fetch_path', 'TEXT'],       // 取数产出的 Excel 相对路径
   ['fetch_rows', 'INTEGER'],    // 取数行数（对账）
   ['fetch_log', 'TEXT'],        // 取数脚本 stdout 摘要（对账记录）
+  ['metrics_json', 'TEXT'],     // 杭州/文本模板的指标 JSON（表单结构化填写）
 ]) {
   try { db.exec(`ALTER TABLE xj_requests ADD COLUMN ${col} ${ddl}`); } catch { /* 已存在 */ }
 }
@@ -45,11 +46,11 @@ export function createRequest(id, data) {
   db.prepare(`
     INSERT INTO xj_requests (id, tenant, scenario, template_id, template, skill, task_name,
       period_start, period_end, period, remarks, status, stage, files, created_at, updated_at,
-      tenant_id, period_ym)
+      tenant_id, period_ym, metrics_json)
     VALUES (@id, @tenant, @scenario, @templateId, @template, @skill, @taskName,
       @periodStart, @periodEnd, @period, @remarks, 'processing', 'queued', @files, @t, @t,
-      @tenantId, @periodYm)
-  `).run({ tenantId: null, periodYm: null, ...data, id, t: now() });
+      @tenantId, @periodYm, @metricsJson)
+  `).run({ tenantId: null, periodYm: null, metricsJson: null, ...data, id, t: now() });
   return getRequest(id);
 }
 

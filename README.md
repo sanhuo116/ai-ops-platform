@@ -51,22 +51,35 @@
 
 | 模板 | skill | 状态 |
 |---|---|---|
-| 通用模板（语音 SaaS） | `qushu-xunjian`（取数）→ `saas-xunjian-tongyong` → generate_report.py | ✅ 已接入 |
-| 杭州社保（文本） | `hangzhoushebao-report` | ⏳ 执行器接入中 |
-| 文本项目通用模板 | `chatbot-xjbg` | ⏳ 执行器接入中 |
-| 余杭社保（语音私有化） | `yuhangshebao-report` | ⏳ 执行器接入中 |
+| 通用模板（语音 SaaS） | `qushu-xunjian`（取数，可选）→ `saas-xunjian-tongyong` → generate_report.py | ✅ 已接入 |
+| 杭州社保（文本） | `hangzhoushebao-report` → generate_hangzhoushebao_report.py | ✅ 已接入 |
+| 文本项目通用模板 | `chatbot-xjbg` → generate_text_project_report.py（泛化版） | ✅ 已接入 |
+| 余杭社保（语音私有化） | `yuhangshebao-report` → generate_yuhangshebao_report.py | ✅ 已接入 |
 
-产物落盘 `data/xj-reports/output/<租户>巡检报告_<id>.docx`，取数 Excel 在 `data/xj-reports/fetch/<id>/`，执行日志在 `data/xj-reports/runs/<id>/runner.log`。
+四个模板输入契约不同，提交表单按模板动态切换：
+
+| 模板 | 必填输入 | 产物 |
+|---|---|---|
+| 通用模板（语音 SaaS） | 通话记录（上传 或 租户号+月份自动取数） | 巡检报告 DOCX |
+| 杭州社保 | 指标 JSON（表单填写）+ 上月报告 DOCX 模板 + 恰好 7 张图表截图（按图表顺序） | 数据分析报告 DOCX |
+| 文本项目 | 巡检指标 JSON（表单填写或上传 .json）+ 案例截图（可选） | 巡检报告 DOCX |
+| 余杭社保 | 通话记录 Excel（含线路名称/请求人机切换列）+ 知识库命中 Excel | 巡检报告 DOCX + 知识库统计 XLSX |
+
+产物落盘 `data/xj-reports/output/<任务id>/`（每任务独立目录，支持多产物），取数 Excel 在 `data/xj-reports/fetch/<id>/`，执行日志在 `data/xj-reports/runs/<id>/runner.log`。
+
+> 文本项目生成器：chatbot-xjbg 原脚本（generate_tianjin_weekly_report.py）为天津河北分局
+> 一次性成品（位图版式 + 19 处硬编码），平台使用泛化版 `generate_text_project_report.py`
+> （JSON 驱动、保留原配色规范），数据结构见 skill 内 `references/data-schema.md`。
 
 ### API
 
 | 接口 | 说明 |
 |---|---|
-| `POST /api/xj/requests` | multipart 提交：`payload`（JSON：tenant/**tenantId**/**periodYm**/templateId/periodStart/periodEnd/remarks…）+ `files`（可选；无上传时 tenantId+periodYm 必填） |
+| `POST /api/xj/requests` | multipart 提交：`payload`（JSON：tenant/**tenantId**/**periodYm**/**metricsJson**/templateId/periodStart/periodEnd/remarks…）+ `files`（多个，按模板契约校验） |
 | `GET /api/xj/requests` | 列表 + 状态计数 |
 | `GET /api/xj/requests/:id` | 单条详情（含 fetch_path/fetch_rows 取数对账） |
 | `POST /api/xj/requests/:id/retry` | 失败重试 |
-| `GET /api/xj/requests/:id/download` | 下载 DOCX |
+| `GET /api/xj/requests/:id/download` | 下载产物；`?idx=N` 按序号（多产物），默认第一个 |
 | `GET /api/xj/requests/:id/log` | 执行日志 |
 | `GET /api/xj/templates` | 模板目录与接入状态 |
 

@@ -61,7 +61,18 @@ export default function XjReports() {
     await apiFetch(`/api/xj/requests/${id}/retry`, { method: 'POST' })
     load()
   }
-  const download = id => { window.location.href = appPath(`/api/xj/requests/${id}/download`) }
+  // report_name/report_path 可能是 JSON 数组（余杭双产物）或单个字符串
+  const outputNames = r => {
+    const raw = r.report_name
+    if (!raw) return [`${r.tenant}巡检报告`]
+    try {
+      const arr = JSON.parse(raw)
+      return Array.isArray(arr) ? arr : [String(raw)]
+    } catch { return [String(raw)] }
+  }
+  const download = (id, idx = 0) => {
+    window.location.href = appPath(`/api/xj/requests/${id}/download${idx ? `?idx=${idx}` : ''}`)
+  }
 
   return (
     <div className="max-w-[1080px] mx-auto px-6 py-8">
@@ -143,7 +154,7 @@ export default function XjReports() {
                       <div className="flex items-center gap-2.5">
                         <FileText size={16} className="text-primary shrink-0" />
                         <div className="min-w-0">
-                          <div className="font-medium truncate max-w-[220px]">{r.report_name || `${r.tenant}巡检报告`}</div>
+                          <div className="font-medium truncate max-w-[220px]">{outputNames(r)[0]}</div>
                           <div className="text-xs text-muted-foreground truncate max-w-[220px]">{r.tenant} · {r.id}</div>
                         </div>
                       </div>
@@ -167,10 +178,15 @@ export default function XjReports() {
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       {r.status === 'success' && (
-                        <button onClick={() => download(r.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-secondary">
-                          <Download size={13} />下载
-                        </button>
+                        <div className="inline-flex flex-wrap gap-1 justify-end">
+                          {outputNames(r).map((name, i) => (
+                            <button key={name} onClick={() => download(r.id, i)}
+                              title={name}
+                              className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-secondary">
+                              <Download size={13} />{outputNames(r).length > 1 ? (i === 0 ? '报告' : `附件${i}`) : '下载'}
+                            </button>
+                          ))}
+                        </div>
                       )}
                       {r.status === 'failed' && (
                         <button onClick={() => retry(r.id)}

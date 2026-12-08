@@ -8,18 +8,26 @@ const TEMPLATES = [
   {
     id: 'saas-general', scenario: '语音 - SaaS', name: '通用模板',
     desc: '适用于语音 SaaS 场景', skill: 'saas-xunjian-tongyong', ready: true,
+    inputKind: 'calls',
+    hint: '上传外呼通话记录，或填租户号+月份自动取数',
   },
   {
     id: 'hangzhou-shebao', scenario: '文本', name: '杭州社保',
-    desc: '适用于文本场景（月报模板 + 截图）', skill: 'hangzhoushebao-report', ready: false,
+    desc: '月度数据分析报告（模板 + 截图替换）', skill: 'hangzhoushebao-report', ready: true,
+    inputKind: 'metrics-images', imageCount: 7,
+    hint: '需填写指标数据 + 上传上月报告 DOCX 模板 + 7 张图表截图',
   },
   {
     id: 'text-project', scenario: '文本', name: '文本项目通用模板',
-    desc: '适用于文本客服 / 聊天机器人', skill: 'chatbot-xjbg', ready: false,
+    desc: '适用于文本客服 / 聊天机器人', skill: 'chatbot-xjbg', ready: true,
+    inputKind: 'metrics',
+    hint: '需填写巡检指标；案例截图可选',
   },
   {
     id: 'yuhang-shebao', scenario: '语音 - 私有化', name: '余杭社保',
-    desc: '适用于语音私有化场景', skill: 'yuhangshebao-report', ready: false,
+    desc: '呼入巡检 + 知识库命中统计', skill: 'yuhangshebao-report', ready: true,
+    inputKind: 'calls-kb',
+    hint: '需同时上传通话记录与知识库命中两份 Excel',
   },
 ]
 
@@ -44,6 +52,7 @@ export default function XjSubmit() {
   const [files, setFiles] = useState([])
   const [tenantId, setTenantId] = useState('')
   const [periodYm, setPeriodYm] = useState('')
+  const [metricsJson, setMetricsJson] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [toast, setToast] = useState(null)
   const [drag, setDrag] = useState(false)
@@ -57,6 +66,26 @@ export default function XjSubmit() {
   }
 
   const scenarioTemplates = TEMPLATES.filter(t => t.scenario === scenario)
+  const tpl = TEMPLATES.find(t => t.id === templateId)
+  const tplMetrics = tpl?.inputKind === 'metrics' || tpl?.inputKind === 'metrics-images'
+  const tplShowFetch = tpl?.inputKind === 'calls'
+  const tplOptionalUpload = tpl?.inputKind === 'calls'
+  const tplUploadLabel = {
+    calls: '通话记录上传',
+    'calls-kb': '通话记录 + 知识库命中上传（两份 Excel）',
+    'metrics-images': '模板 DOCX + 7 张图表截图（按图表顺序上传）',
+    metrics: '案例截图（可选）',
+  }[tpl?.inputKind] || '文件上传'
+  const tplAccept = {
+    calls: '.xlsx,.xls,.csv,.txt,.zip',
+    'calls-kb': '.xlsx,.xls,.csv',
+    'metrics-images': '.docx,.png,.jpg,.jpeg',
+    metrics: '.json,.png,.jpg,.jpeg',
+  }[tpl?.inputKind] || '.xlsx,.xls,.csv,.txt,.zip,.docx,.json,.png,.jpg,.jpeg'
+  let metricsErr = ''
+  if (metricsJson.trim()) {
+    try { JSON.parse(metricsJson) } catch (e) { metricsErr = `JSON 错误：${e.message}` }
+  }
   useEffect(() => {
     if (!scenarioTemplates.some(t => t.id === templateId)) setTemplateId(scenarioTemplates[0]?.id || '')
   }, [scenario]) // eslint-disable-line
@@ -77,10 +106,24 @@ export default function XjSubmit() {
     if (tpl.scenario !== scenario) return showToast('模板与业务场景不匹配', 'err')
     if (!tenant.trim()) return showToast('请填写租户名称', 'err')
     if (!start || !end) return showToast('请选择报告周期', 'err')
-    // 数据来源二选一：租户号+月份自动取数（qushu-xunjian） 或 上传通话记录
-    if (!files.length) {
-      if (!/^\d+$/.test(tenantId.trim())) return showToast('未上传通话记录时，请填写租户号（数字）以便自动取数', 'err')
-      if (!/^\d{6}$/.test(periodYm.trim())) return showToast('请填写取数月份（格式 yyyyMM，如 202610）', 'err')
+    const nImg = files.filter(f => /\.(png|jpe?g)$/i.test(f.name)).length
+    const nDocx = files.filter(f => /\.docx$/i.test(f.name)).length
+    const nSheet = files.filter(f => /\.(xlsx|xls|csv)$/i.test(f.name)).length
+    const nJson = files.filter(f => /\.json$/i.test(f.name)).length
+    if (tpl.inputKind === 'calls') {
+      // 数据来源二选一：租户号+月份自动取数（qushu-xunjian） 或 上传通话记录
+      if (!files.length) {
+        if (!/^\d+$/.test(tenantId.trim())) return showToast('未上传通话记录时，请填写租户号（数字）以便自动取数', 'err')
+        if (!/^\d{6}$/.test(periodYm.trim())) return showToast('请填写取数月份（格式 yyyyMM，如 202610）', 'err')
+      }
+    } else if (tpl.inputKind === 'metrics-images') {
+      if (!metricsJson.trim()) return showToast('杭州社保模板需在「巡检指标」中填写数据', 'err')
+      if (!nDocx) return showToast('杭州社保模板需上传上月报告 DOCX 作为模板', 'err')
+      if (nImg !== 7) return showToast(`杭州社保模板需恰好 7 张图表截图，当前 ${nImg} 张`, 'err')
+    } else if (tpl.inputKind === 'metrics') {
+      if (!metricsJson.trim() && !nJson) return showToast('文本项目模板需填写巡检指标或上传指标 JSON', 'err')
+    } else if (tpl.inputKind === 'calls-kb') {
+      if (nSheet < 2) return showToast('余杭社保模板需同时上传通话记录与知识库命中两份 Excel', 'err')
     }
 
     const payload = {
@@ -88,6 +131,7 @@ export default function XjSubmit() {
       skill: tpl.skill, taskName: `${tpl.name}巡检`,
       periodStart: start, periodEnd: end, remarks: remarks.trim(),
       tenantId: tenantId.trim(), periodYm: periodYm.trim(),
+      metricsJson: metricsJson.trim() || undefined,
     }
     const fd = new FormData()
     fd.append('payload', JSON.stringify(payload))
@@ -99,7 +143,7 @@ export default function XjSubmit() {
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || `提交失败（${res.status}）`)
       showToast(`需求已提交，任务编号 ${data.id}`)
-      setFiles([]); setRemarks('')
+      setFiles([]); setRemarks(''); setMetricsJson('')
       navigate('/xj/reports')
     } catch (err) {
       showToast(err.message || '提交失败', 'err')
@@ -209,33 +253,59 @@ export default function XjSubmit() {
               </label>
             </div>
 
-            {/* 数据来源：自动取数（租户号+月份） 或 上传 */}
-            <fieldset>
-              <legend className="text-sm font-medium mb-2.5">通话数据来源 <span className="text-destructive">*</span>
-                <span className="ml-2 text-xs font-normal text-muted-foreground">二选一：按租户号+月份自动取数（推荐） / 上传通话记录</span>
-              </legend>
-              <div className="grid sm:grid-cols-3 gap-3 items-end">
-                <label className="block">
-                  <span className="text-xs text-muted-foreground flex items-center gap-1 mb-1.5"><Database size={12} />租户号（DLC company_id）</span>
-                  <input value={tenantId} onChange={e => setTenantId(e.target.value.replace(/[^\d]/g, ''))}
-                    placeholder="如 97714"
-                    className="w-full rounded-lg border border-input bg-card px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-ring" />
-                </label>
-                <label className="block">
-                  <span className="text-xs text-muted-foreground mb-1.5 block">取数月份</span>
-                  <input value={periodYm} onChange={e => setPeriodYm(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
-                    placeholder="如 202610"
-                    className="w-full rounded-lg border border-input bg-card px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-ring" />
-                </label>
-                <div className="text-[11px] text-muted-foreground leading-5 pb-1">
-                  填写租户号+月份后，系统调用 <code className="bg-secondary rounded px-1">qushu-xunjian</code> 直接从数仓取当月外呼明细（逐日分片+对账），无需上传通话记录。
+            {/* 指标输入（杭州社保 / 文本项目） */}
+            {tplMetrics && (
+              <fieldset>
+                <legend className="text-sm font-medium mb-2.5">巡检指标 <span className="text-destructive">*</span>
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">JSON 格式；{tpl.inputKind === 'metrics-images' ? '杭州社保另需上传模板与截图' : '也可上传 .json 文件'}</span>
+                </legend>
+                <textarea value={metricsJson} onChange={e => setMetricsJson(e.target.value)}
+                  placeholder={tpl.inputKind === 'metrics-images'
+                    ? '{"year":2026,"month":10,"reception_total":5120,"consultation_total":6843,...}'
+                    : '{"project_name":"...","totals":{"sessions":1850},"summary_cards":[...],...}'}
+                  className={`w-full rounded-lg border border-input bg-card px-3 py-2.5 text-xs font-mono outline-none focus:ring-2 focus:ring-ring resize-y ${metricsErr ? 'border-destructive' : ''}`}
+                  style={{ minHeight: 140 }} />
+                <div className="mt-1 flex items-center justify-between text-xs">
+                  <span className={metricsErr ? 'text-destructive' : 'text-muted-foreground'}>
+                    {metricsJson.trim() ? (metricsErr || 'JSON 格式正确') : '可直接粘贴；生成器会校验必填字段'}
+                  </span>
+                  <a href="https://jsonlint.com" target="_blank" rel="noreferrer" className="text-muted-foreground underline">校验工具</a>
                 </div>
-              </div>
-            </fieldset>
+              </fieldset>
+            )}
 
-            {/* 上传（自动取数模式下可省略） */}
+            {/* 数据来源：自动取数（租户号+月份） 或 上传 */}
+            {tplShowFetch && (
+              <fieldset>
+                <legend className="text-sm font-medium mb-2.5">通话数据来源 <span className="text-destructive">*</span>
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">二选一：按租户号+月份自动取数（推荐） / 上传通话记录</span>
+                </legend>
+                <div className="grid sm:grid-cols-3 gap-3 items-end">
+                  <label className="block">
+                    <span className="text-xs text-muted-foreground flex items-center gap-1 mb-1.5"><Database size={12} />租户号（DLC company_id）</span>
+                    <input value={tenantId} onChange={e => setTenantId(e.target.value.replace(/[^\d]/g, ''))}
+                      placeholder="如 97714"
+                      className="w-full rounded-lg border border-input bg-card px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-ring" />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-muted-foreground mb-1.5 block">取数月份</span>
+                    <input value={periodYm} onChange={e => setPeriodYm(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
+                      placeholder="如 202610"
+                      className="w-full rounded-lg border border-input bg-card px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-ring" />
+                  </label>
+                  <div className="text-[11px] text-muted-foreground leading-5 pb-1">
+                    填写租户号+月份后，系统调用 <code className="bg-secondary rounded px-1">qushu-xunjian</code> 直接从数仓取当月外呼明细（逐日分片+对账），无需上传通话记录。
+                  </div>
+                </div>
+              </fieldset>
+            )}
+
+            {/* 上传（按模板变化） */}
             <div>
-              <div className="text-sm font-medium mb-2">通话记录上传 <span className="ml-1 text-[10px] rounded-full bg-secondary px-1.5 py-0.5 text-muted-foreground">已填租户号+月份可不传</span></div>
+              <div className="text-sm font-medium mb-2">
+                {tplUploadLabel}
+                {tpl.optionalUpload && <span className="ml-1 text-[10px] rounded-full bg-secondary px-1.5 py-0.5 text-muted-foreground">已填租户号+月份可不传</span>}
+              </div>
               <div
                 onDragOver={e => { e.preventDefault(); setDrag(true) }}
                 onDragLeave={() => setDrag(false)}
@@ -244,11 +314,11 @@ export default function XjSubmit() {
                 className={`rounded-xl border border-dashed p-8 text-center cursor-pointer transition
                   ${drag ? 'border-primary bg-accent' : 'border-border bg-secondary/40 hover:border-input'}`}>
                 <input ref={fileRef} type="file" multiple hidden
-                  accept=".xlsx,.xls,.csv,.txt,.zip"
+                  accept={tplAccept}
                   onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
                 <Upload size={26} className="mx-auto text-muted-foreground" />
                 <div className="mt-2 text-sm font-medium">点击上传或将文件拖拽至此处</div>
-                <div className="mt-1 text-xs text-muted-foreground">支持 Excel、CSV、TXT、ZIP，单个文件不超过 200MB</div>
+                <div className="mt-1 text-xs text-muted-foreground">{tpl.hint}</div>
               </div>
               {files.length > 0 && (
                 <ul className="mt-2.5 space-y-1.5">
