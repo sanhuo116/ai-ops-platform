@@ -1671,7 +1671,8 @@ server.listen(PORT, '127.0.0.1', () => console.log(`[aiops] http://127.0.0.1:${P
 
 // ============ 工单中心 ============
 import { createGdOrder, updateGdOrder, getGdOrder, listGdOrders } from './store.mjs';
-import { notifyOrderCreated, notifyOrderDone, orderSummary, resolveReceiverOpenId, sendText, STATUS_LABEL } from './gdnotify.mjs';
+import { notifyOrderDone, STATUS_LABEL } from './gdnotify.mjs';
+import { deliverOrderCreated } from './gddelivery.mjs';
 
 const GD_UPLOAD = path.join(__dirname, '..', 'data', 'gd-attachments');
 fs.mkdirSync(GD_UPLOAD, { recursive: true });
@@ -1783,11 +1784,10 @@ route('POST', /^\/api\/gd\/orders$/, async (m, body, q, req, headers) => {
   order.status = auto && auto.taskId ? 'processing' : 'submitted';
   order.status_detail = auto ? (auto.taskId ? `已自动创建任务：${auto.module}（${auto.taskId}）` : auto.message || '待人工处理') : '无自动衔接，待接收人处理';
   const id = `gd${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const saved = createGdOrder(id, order);
-  // 飞书通知接收人（含全部工单信息 + 附件）
-  const autoMsg = auto ? (auto.taskId ? `${auto.module} · ${auto.taskId}` : `${auto.module}（${auto.message || '需人工补充'}）`) : '';
-  try { notifyOrderCreated(saved, autoMsg); } catch { }
-  return ok({ id, auto, order: saved }, 201);
+  createGdOrder(id, order);
+  // 通知失败不回滚已保存工单；回执写入工单，前端显示实际投递结果。
+  const notification = await deliverOrderCreated(id);
+  return ok({ id, auto, notification, order: getGdOrder(id) }, 201);
 });
 
 route('GET', /^\/api\/gd\/orders$/, (m, _b, q) => ok(listGdOrders({ status: q.get('status') || '', type: q.get('type') || '', limit: q.get('limit') || 200 })));
@@ -1811,23 +1811,28 @@ route('GET', /^\/api\/gd\/orders\/([\w-]+)\/attachments\/(\d+)$/, (m, _b, _q, _r
 });
 
 // 状态流转（接收人操作：接收/驳回/完成）
-route('POST', /^\/api\/gd\/orders\/([\w-]+)\/status$/, (m, body) => {
+route('POST', /^\/api\/gd\/orders\/([\w-]+)\/notify-created$/, async m => {
+  if (!getGdOrder(m[1])) return notFound('工单不存在');
+  return ok({ notification: await deliverOrderCreated(m[1]), order: getGdOrder(m[1]) });
+});
+
+route('POST', /^\/api\/gd\/orders\/([\w-]+)\/status$/, async (m, body) => {
   const o = getGdOrder(m[1]);
   if (!o) return notFound('工单不存在');
   const st = String(body.status || '');
   if (!STATUS_LABEL[st]) return bad('非法状态');
   const upd = updateGdOrder(o.id, { status: st, status_detail: String(body.detail || '') });
   if (st === 'done') {
-    try { notifyOrderDone(upd, body.detail ? `说明：${body.detail}` : ''); } catch { }
+    try { await notifyOrderDone(upd, body.detail ? `说明：${body.detail}` : ''); } catch { }
   }
   return ok(upd);
 });
 
 // 手动触发完成通知（自动化任务完成后由各 runner 回调；这里提供手动入口与轮询入口）
-route('POST', /^\/api\/gd\/orders\/([\w-]+)\/notify-done$/, m => {
+route('POST', /^\/api\/gd\/orders\/([\w-]+)\/notify-done$/, async m => {
   const o = getGdOrder(m[1]);
   if (!o) return notFound('工单不存在');
-  const okN = notifyOrderDone(o, '（手动触发）');
+  const okN = await notifyOrderDone(o, '（手动触发）');
   return ok({ notified: okN });
 });
 

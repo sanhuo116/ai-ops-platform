@@ -261,6 +261,9 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/cc.indata.spagent
 更新代码后运行 `npm run build` 和 `launchctl kickstart -k "gui/$(id -u)/cc.indata.spagent.aiops"`。服务日志位于 `~/Library/Logs/cc.indata.spagent.aiops/`。登录回归使用 `node --test tests/auth.test.mjs`。线上冒烟可检查 `/aiops/login` 返回 200、匿名请求 `/aiops/api/tasks` 返回 401，以及飞书登录后能回到原任务页面。
 
 通过 cc-connect 发布时，按 `AGENTS.md` 使用 `/Users/liupeng/.cc-connect/ai-ops-restart` 完成重启。
+
+工单创建后由 `lark-cli --as bot` 向接收人发送飞书通知，必须在服务运行账号下配置应用，并将接收人加入该应用的可用范围。`server/gdnotify.mjs` 的接收人 open_id 与应用绑定（当前应用 `cli_a941fd0dc7795bb3`）；切换应用时需重新核实映射，未知接收人会明确报错。通知状态、消息 ID 和失败原因保存在工单中，工单详情可补发接收通知，已有成功回执的工单不会重复发送。报错 `230013` 表示机器人对用户不可用，需要管理员调整可用范围并发布应用后再补发；不能通过改本机校验解决。通知摘要含工单详情链接，附件随后异步发送；发送失败的附件仍可从平台下载。回归：`node --test tests/gdnotify.test.mjs tests/auth.test.mjs`。
+
 报告与 DLC 取数运行时按 `AIOPS_PYTHON` → 项目 `data/runtime/venv` → 旧 `DSH_PYTHON` → `python3` 选择解释器，兼容现有 LaunchAgent。
 四类报告和正则种子库随仓库分发；巡检和质检取数优先使用已有 `data-sanhuo`，缺失时使用内置 `qushu-xunjian`，凭据仍来自系统凭据库。
 `GET /aiops/api/env/check`（需登录）检查技能、种子、Python 依赖与外部登录/凭据；依赖安装后可运行 `node --test tests/report-runtime.test.mjs`，在临时数据库中用合成输入验证四类报告，不写业务任务。

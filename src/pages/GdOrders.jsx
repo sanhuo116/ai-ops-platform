@@ -1,6 +1,7 @@
 import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState } from 'react'
 import { Library, RefreshCw, Inbox, Clock, Loader2, CheckCircle2, XCircle, FileText, Download, Send } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 
 // 工单库：全部工单 + 状态展示 + 详情抽屉（附件下载 / 状态流转 / 完成通知）
 
@@ -28,6 +29,8 @@ export default function GdOrders() {
   const [filter, setFilter] = useState('')
   const [sel, setSel] = useState(null)
   const [notifying, setNotifying] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [params] = useSearchParams()
 
   const load = async () => {
     setLoading(true)
@@ -42,6 +45,10 @@ export default function GdOrders() {
     const r = await apiFetch(`/api/gd/orders/${id}`)
     if (r.ok) setSel((await r.json()))
   }
+  useEffect(() => {
+    const id = params.get('order')
+    if (id) refreshSel(id)
+  }, [params])
 
   const setStatus = async (id, status, detail = '') => {
     await apiFetch(`/api/gd/orders/${id}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, detail }) })
@@ -50,8 +57,26 @@ export default function GdOrders() {
 
   const notifyDone = async id => {
     setNotifying(true)
-    await apiFetch(`/api/gd/orders/${id}/notify-done`, { method: 'POST' })
-    setNotifying(false)
+    setNotice('')
+    try {
+      const r = await apiFetch(`/api/gd/orders/${id}/notify-done`, { method: 'POST' })
+      const d = await r.json()
+      setNotice(r.ok && d.notified ? '完成通知已发送' : (d.error || '完成通知发送失败，请检查飞书配置'))
+    } catch { setNotice('通知请求失败，请稍后重试') }
+    finally { setNotifying(false) }
+  }
+
+  const notifyCreated = async id => {
+    setNotifying(true); setNotice('')
+    try {
+      const r = await apiFetch(`/api/gd/orders/${id}/notify-created`, { method: 'POST' })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || '通知失败')
+      setSel(d.order)
+      setNotice(d.notification?.status === 'sent' ? '接收通知已发送' : (d.notification?.error || '通知未送达'))
+      await load()
+    } catch (e) { setNotice(e.message) }
+    finally { setNotifying(false) }
   }
 
   const shown = filter ? rows.filter(r => r.status === filter) : rows
@@ -84,7 +109,7 @@ export default function GdOrders() {
         {loading && <div className="p-8 text-center text-sm text-muted-foreground">加载中…</div>}
         {!loading && !shown.length && <div className="p-8 text-center text-sm text-muted-foreground">暂无工单</div>}
         {shown.map(o => (
-          <button key={o.id} onClick={() => setSel(o)} className="w-full p-4 text-left hover:bg-secondary/40 transition">
+          <button key={o.id} onClick={() => { setSel(o); setNotice('') }} className="w-full p-4 text-left hover:bg-secondary/40 transition">
             <div className="flex items-center gap-3">
               <span className="font-mono text-xs text-muted-foreground shrink-0">{o.id}</span>
               <span className="font-medium text-sm">{o.type}</span>
@@ -119,6 +144,17 @@ export default function GdOrders() {
                 <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">类型</span><span>{sel.type}</span></div>
                 <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">形态/版本</span><span>{[sel.media, sel.version, sel.engine].filter(Boolean).join(' · ') || '—'}</span></div>
                 <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">接收人</span><span>{sel.receiver}</span></div>
+                <div className="flex gap-2">
+                  <span className="text-muted-foreground w-24 shrink-0">飞书通知</span>
+                  <span className="flex-1 text-xs">
+                    {sel.notification?.status === 'sent'
+                      ? `已发送 · ${sel.notification.sentAt || ''}`
+                      : sel.notification?.status === 'failed'
+                        ? `发送失败：${sel.notification.error}`
+                        : sel.notification?.status === 'sending' ? '正在发送，可刷新查看结果' : '暂无发送回执'}
+                    {sel.notification?.messageId && <span className="block text-muted-foreground break-all">回执：{sel.notification.messageId}</span>}
+                  </span>
+                </div>
                 {sel.tenant_id && <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">租户id</span><span className="font-mono text-xs">{sel.tenant_id}</span></div>}
                 {sel.bot_id && <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">botid</span><span className="font-mono text-xs">{sel.bot_id}</span></div>}
                 {sel.period && <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">周期</span><span>{sel.period}</span></div>}
@@ -163,6 +199,12 @@ export default function GdOrders() {
               </div>
 
               <div className="flex flex-wrap gap-2">
+                {sel.notification?.status !== 'sent' && (
+                  <button onClick={() => notifyCreated(sel.id)} disabled={notifying}
+                    className="rounded-lg border border-border px-3 py-1.5 text-xs inline-flex items-center gap-1 disabled:opacity-50">
+                    <Send size={12} /> {notifying ? '通知中…' : '补发接收通知'}
+                  </button>
+                )}
                 {['submitted', 'received'].includes(sel.status) && (
                   <button onClick={() => setStatus(sel.id, 'processing', '开始处理')}
                     className="rounded-lg bg-primary px-3 py-1.5 text-xs text-primary-foreground">开始处理</button>
@@ -184,6 +226,7 @@ export default function GdOrders() {
                   </button>
                 )}
               </div>
+              {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
             </div>
           </div>
         </div>

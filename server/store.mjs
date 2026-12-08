@@ -429,6 +429,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS gd_orders (
 );
 CREATE INDEX IF NOT EXISTS idx_gd_orders_status ON gd_orders(status);
 `);
+if (!db.prepare('PRAGMA table_info(gd_orders)').all().some(c => c.name === 'notification')) {
+  db.exec('ALTER TABLE gd_orders ADD COLUMN notification TEXT');
+}
 
 export function createGdOrder(id, fields) {
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -443,7 +446,7 @@ export function createGdOrder(id, fields) {
 }
 
 export function updateGdOrder(id, patch) {
-  const allowed = ['type','media','version','engine','receiver','requirements','attachments','tenant_id','bot_id','period','due_date','auto_task','status','status_detail'];
+  const allowed = ['type','media','version','engine','receiver','requirements','attachments','tenant_id','bot_id','period','due_date','auto_task','status','status_detail','notification'];
   const sets = [], vals = [];
   for (const k of allowed) {
     if (patch[k] !== undefined) { sets.push(`${k}=?`); vals.push(typeof patch[k] === 'object' ? JSON.stringify(patch[k]) : patch[k]); }
@@ -457,7 +460,7 @@ export function updateGdOrder(id, patch) {
 
 export function getGdOrder(id) {
   const r = db.prepare('SELECT * FROM gd_orders WHERE id=?').get(id);
-  if (r) { r.attachments = JSON.parse(r.attachments || '[]'); try { r.auto_task = JSON.parse(r.auto_task || 'null'); } catch { r.auto_task = null; } }
+  if (r) { r.attachments = JSON.parse(r.attachments || '[]'); try { r.auto_task = JSON.parse(r.auto_task || 'null'); } catch { r.auto_task = null; } r.notification = JSON.parse(r.notification || 'null'); }
   return r;
 }
 
@@ -470,6 +473,6 @@ export function listGdOrders({ status, type, limit = 200 } = {}) {
   sql += ' ORDER BY created_at DESC LIMIT ?';
   vals.push(Math.min(500, Number(limit) || 200));
   const rows = db.prepare(sql).all(...vals);
-  for (const r of rows) { r.attachments = JSON.parse(r.attachments || '[]'); try { r.auto_task = JSON.parse(r.auto_task || 'null'); } catch { r.auto_task = null; } }
+  for (const r of rows) { r.attachments = JSON.parse(r.attachments || '[]'); try { r.auto_task = JSON.parse(r.auto_task || 'null'); } catch { r.auto_task = null; } r.notification = JSON.parse(r.notification || 'null'); }
   return rows;
 }
