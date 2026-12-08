@@ -555,10 +555,34 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
   if (!tenant) return bad('租户名称必填');
   if (!def) return bad(`未知模板 ${templateId}`);
   if (!payload.periodStart || !payload.periodEnd) return bad('报告周期必填');
-  // qushu-xunjian 取数模式：租户号 + 月份（无需上传通话记录）
-  if (!parsed.files.length) {
-    if (!/^\d+$/.test(tenantId)) return bad('请填写租户号（数字，如 97714）以便自动取数，或上传通话记录文件');
-    if (!/^\d{6}$/.test(periodYm)) return bad('请填写取数月份（格式 yyyyMM，如 202610）');
+  if (!def.ready) return bad(`模板「${templateId}」执行器尚未接入`);
+
+  // metricsJson 兼容两种形态：前端传字符串；直接调 API 传对象
+  const metricsJson = payload.metricsJson == null
+    ? ''
+    : (typeof payload.metricsJson === 'string'
+      ? payload.metricsJson.trim()
+      : JSON.stringify(payload.metricsJson));
+  const exts = parsed.files.map(f => path.extname(f.name).toLowerCase());
+  const nImg = exts.filter(e => ['.png', '.jpg', '.jpeg'].includes(e)).length;
+  const nDocx = exts.filter(e => e === '.docx').length;
+  const nSheet = exts.filter(e => ['.xlsx', '.xls', '.csv'].includes(e)).length;
+  const nJson = exts.filter(e => e === '.json').length;
+
+  // 按模板输入契约校验（缺什么直接说清楚，不进入执行再失败）
+  if (templateId === 'saas-general') {
+    if (!parsed.files.length) {
+      if (!/^\d+$/.test(tenantId)) return bad('请填写租户号（数字，如 97714）以便自动取数，或上传通话记录文件');
+      if (!/^\d{6}$/.test(periodYm)) return bad('请填写取数月份（格式 yyyyMM，如 202610）');
+    }
+  } else if (templateId === 'hangzhou-shebao') {
+    if (!metricsJson) return bad('杭州社保模板需要在表单中填写指标数据（接待量、咨询量等）');
+    if (!nDocx) return bad('杭州社保模板需要上传上月报告 DOCX 作为模板');
+    if (nImg !== 7) return bad(`杭州社保模板需要恰好 7 张图表截图（按图表顺序），当前 ${nImg} 张`);
+  } else if (templateId === 'text-project') {
+    if (!metricsJson && !nJson) return bad('文本项目模板需要在表单中填写巡检指标，或上传指标 JSON 文件');
+  } else if (templateId === 'yuhang-shebao') {
+    if (nSheet < 2) return bad('余杭社保模板需要同时上传两份 Excel：通话记录 + 知识库命中');
   }
 
   const id = `x${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -567,7 +591,7 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
   const fileRecords = [];
   for (const f of parsed.files) {
     const ext = path.extname(f.name).toLowerCase();
-    if (!['.xlsx', '.xls', '.csv', '.txt', '.zip'].includes(ext)) {
+    if (!['.xlsx', '.xls', '.csv', '.txt', '.zip', '.docx', '.json', '.png', '.jpg', '.jpeg'].includes(ext)) {
       return bad(`不支持的文件类型 ${f.name}（${ext}）`);
     }
     if (f.content.length > 200 * 1024 * 1024) return bad(`文件过大：${f.name}`);
@@ -590,6 +614,7 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
     files: JSON.stringify(fileRecords),
     tenantId: tenantId || null,
     periodYm: periodYm || null,
+    metricsJson: metricsJson || null,
   });
 
   setTimeout(() => runRequest(id, msg => console.log(`[xj ${id}]`, msg)), 60);
@@ -610,15 +635,37 @@ route('POST', /^\/api\/xj\/requests\/([\w-]+)\/retry$/, m => {
   return ok({ id: m[1], retry: true });
 });
 
-route('GET', /^\/api\/xj\/requests\/([\w-]+)\/download$/, (m, _b, _q, _req, _headers, res) => {
+route('GET', /^\/api\/xj\/requests\/([\w-]+)\/download$/, (m, _b, q, _req, _headers, res) => {
   const r = getRequest(m[1]);
   if (!r) return notFound('巡检请求不存在');
   if (r.status !== 'success' || !r.report_path) return notFound('报告尚未生成');
-  const f = path.join(__dirname, '..', r.report_path);
+  // 多产物：report_path / report_name 为 JSON 数组；?file=名字 或默认第一个
+  let paths = [], names = [];
+  try { paths = JSON.parse(r.report_path); } catch { paths = [r.report_path]; }
+  try { names = JSON.parse(r.report_name); } catch { names = [r.report_name]; }
+  if (!Array.isArray(paths)) paths = [paths];
+  if (!Array.isArray(names)) names = [names];
+  const want = q.get('file') || '';
+  const tryIdx = Number(q.get('idx') || '');
+  let idx = 0;
+  if (want) {
+    idx = names.findIndex(n => String(n) === want || String(n).includes(want));
+    if (idx === -1) return notFound(`产物 ${want} 不存在（可选：${names.join('、')}）`);
+  } else if (Number.isInteger(tryIdx) && tryIdx >= 0) {
+    if (tryIdx >= paths.length) return notFound(`产物序号 ${tryIdx} 越界（共 ${paths.length} 个）`);
+    idx = tryIdx;
+  }
+  const f = path.join(__dirname, '..', paths[idx] || '');
+  const fname = String(names[idx] || '巡检报告').split('/').pop();
   if (!fs.existsSync(f)) return notFound('报告文件已丢失，请重新生成');
+  const ext = path.extname(f).toLowerCase();
+  const ctype = ext === '.xlsx'
+    ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    : ext === '.pdf' ? 'application/pdf'
+    : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   res.writeHead(200, {
-    'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.report_name + '.docx')}`,
+    'Content-Type': ctype,
+    'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fname + ext)}`,
   });
   fs.createReadStream(f).pipe(res);
 });
@@ -1621,3 +1668,165 @@ route('POST', /^\/api\/ao\/regressions\/([\w-]+)\/retry$/, m => {
 });
 
 server.listen(PORT, '127.0.0.1', () => console.log(`[aiops] http://127.0.0.1:${PORT}${BASE}/`));
+
+// ============ 工单中心 ============
+import { createGdOrder, updateGdOrder, getGdOrder, listGdOrders } from './store.mjs';
+import { notifyOrderCreated, notifyOrderDone, orderSummary, resolveReceiverOpenId, sendText, STATUS_LABEL } from './gdnotify.mjs';
+
+const GD_UPLOAD = path.join(__dirname, '..', 'data', 'gd-attachments');
+fs.mkdirSync(GD_UPLOAD, { recursive: true });
+
+// 校验 + 自动化派发：按 wiki《工单中心》规则映射到平台模块
+// 返回 {autoModule, taskId, message} | null
+async function gdAutoDispatch(order, files) {
+  const { type, media, version, engine } = order;
+  if (media !== '语音') return null;   // 平台衔接均为语音场景
+  if (type === '话术制作' && engine === 'agent') {
+    // → AI生产 Agent-demo 生成
+    const id = `dmx${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const tenantName = order.tenant_id || '公安saas测试账号';
+    createDemoTask(id, {
+      tenantName,
+      needNote: `【工单 ${order.id}】${order.requirements || ''}`,
+      files: files.map(f => ({ name: f.name, content: f.content })),
+      templateBotId: String(TEMPLATE_BOT),
+    });
+    setTimeout(() => runDemoTask(id, x => console.log(`[demo ${id}]`, x)).catch(() => { }), 60);
+    return { module: 'AI生产 · Agent-demo生成', taskId: id, url: `/demo/tasks` };
+  }
+  if (type === '话术巡检' && version === 'saas') {
+    // → AI巡检 巡检报告中心（自动创建巡检请求）
+    // xj/requests 需要 multipart（tenant/tenantId/periodYm/templateId/periodStart/periodEnd）
+    return { module: 'AI巡检 · 巡检报告中心', taskId: null, manual: true, message: '需在「AI巡检·需求提交」补充模板与周期后提交' };
+  }
+  if (type === '话术优化' && version === 'saas' && engine === '规则版') {
+    // → AI巡检 Saas规则版话术优化（复用 /api/tasks 流程）
+    const id = `kwx${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const params = { companyId: order.tenant_id || '', source: `gd:${order.id}` };
+    createTask(id, order.bot_id, '', params.companyId, params);
+    // saas 优化任务由 kwrunner 队列驱动，无需手动触发
+    return { module: 'AI巡检 · Saas规则版话术优化', taskId: id, url: `/tasks` };
+  }
+  if (type === '话术优化' && version === '私有化' && engine === '规则版') {
+    // → AI巡检 私有化规则版话术优化（需要通话记录文件与话术包——工单未携带则转人工）
+    return { module: 'AI巡检 · 私有化规则版话术优化', taskId: null, manual: true, message: '需通话记录 zip + 话术包/botId，请在「私有化规则版话术优化」页提交（工单材料可下载）' };
+  }
+  if (type === '话术优化' && engine === 'agent') {
+    // → AI质检 Agent质检
+    return { module: 'AI质检 · Agent质检', taskId: null, manual: true, message: '请在「AI质检·需求提交」按工单信息提交' };
+  }
+  return null;
+}
+
+route('POST', /^\/api\/gd\/orders$/, async (m, body, q, req, headers) => {
+  const ct = headers['content-type'] || '';
+  const bm = ct.match(/boundary=([^;]+)/);
+  let fields = body || {}, files = [];
+  if (bm) {
+    const parsed = await parseMultipartAll(req, bm[1]);
+    fields = parsed.fields || {};
+    files = parsed.files || [];
+  }
+  const J = k => { try { return JSON.parse(fields[k] || 'null'); } catch { return null; } };
+  const order = {
+    type: String(fields.type || '').trim(),
+    media: String(fields.media || '').trim(),
+    version: String(fields.version || '').trim(),
+    engine: String(fields.engine || '').trim(),
+    receiver: String(fields.receiver || '').trim(),
+    requirements: String(fields.requirements || '').trim(),
+    tenant_id: String(fields.tenant_id || '').trim(),
+    bot_id: String(fields.bot_id || '').trim(),
+    period: String(fields.period || '').trim(),
+    due_date: String(fields.due_date || '').trim(),
+    submitter: String(fields.submitter || '（未登录）').trim(),
+  };
+  // —— wiki 必填规则 ——
+  if (!['话术制作', '话术巡检', '话术优化'].includes(order.type)) return bad('工单类型必填（话术制作/话术巡检/话术优化）');
+  // wiki 第1条：2选项选择文本 → 指定接收人默认吉米
+  if (order.media === '文本' && !order.receiver) order.receiver = '吉米';
+  if (order.type === '话术制作') {
+    if (!order.receiver) return bad('话术制作必须指定接收人');
+    if (!order.requirements) return bad('要点和交付要求必填');
+    if (!order.tenant_id) return bad('租户id必填');
+    if (!order.due_date) return bad('期望交付日期必填');
+    // 私有化话术制作 → 租户默认公安saas
+    if (order.version === '私有化' && !order.tenant_id) order.tenant_id = '公安saas测试账号';
+    if (order.version === '私有化') order.tenant_id = '公安saas测试账号';
+  } else {
+    if (!['文本', '语音'].includes(order.media)) return bad('请选择文本或语音');
+    if (order.media === '语音') {
+      if (!['saas', '私有化'].includes(order.version)) return bad('请选择 saas 或私有化');
+      if (!['agent', '规则版'].includes(order.engine)) return bad('请选择 agent 或规则版');
+      if (!['三火', '吉米'].includes(order.receiver)) return bad('指定接收人只能选 三火 或 吉米');
+    }
+    if (!order.receiver) return bad('指定接收人必填');
+    if (!order.tenant_id) return bad('租户id必填');
+    if (order.type === '话术优化' && !order.bot_id) return bad('话术优化必须填 botid');
+    if (!order.period) return bad('周期必填');
+    if (!order.due_date) return bad('期望交付日期必填');
+  }
+  // 附件落盘
+  const atts = [];
+  for (const f of files) {
+    const gid = `gda${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const safe = f.name.replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
+    const fp = path.join(GD_UPLOAD, `${gid}_${safe}`);
+    fs.writeFileSync(fp, f.content);
+    atts.push({ name: safe, path: fp, size: f.content.length });
+  }
+  order.attachments = atts;
+  // 自动化衔接
+  let auto = null;
+  try { auto = await gdAutoDispatch(order, files); } catch (e) { auto = { module: '自动派发失败', taskId: null, message: String(e.message || e).slice(0, 150) }; }
+  order.auto_task = auto;
+  order.status = auto && auto.taskId ? 'processing' : 'submitted';
+  order.status_detail = auto ? (auto.taskId ? `已自动创建任务：${auto.module}（${auto.taskId}）` : auto.message || '待人工处理') : '无自动衔接，待接收人处理';
+  const id = `gd${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const saved = createGdOrder(id, order);
+  // 飞书通知接收人（含全部工单信息 + 附件）
+  const autoMsg = auto ? (auto.taskId ? `${auto.module} · ${auto.taskId}` : `${auto.module}（${auto.message || '需人工补充'}）`) : '';
+  try { notifyOrderCreated(saved, autoMsg); } catch { }
+  return ok({ id, auto, order: saved }, 201);
+});
+
+route('GET', /^\/api\/gd\/orders$/, (m, _b, q) => ok(listGdOrders({ status: q.get('status') || '', type: q.get('type') || '', limit: q.get('limit') || 200 })));
+
+route('GET', /^\/api\/gd\/orders\/([\w-]+)$/, m => {
+  const o = getGdOrder(m[1]);
+  if (!o) return notFound('工单不存在');
+  return ok(o);
+});
+
+route('GET', /^\/api\/gd\/orders\/([\w-]+)\/attachments\/(\d+)$/, (m, _b, _q, _req, _headers, res) => {
+  const o = getGdOrder(m[1]);
+  const att = (o?.attachments || [])[Number(m[2])];
+  if (!att || !fs.existsSync(att.path)) return notFound('附件不存在');
+  const buf = fs.readFileSync(att.path);
+  res.writeHead(200, {
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(att.name)}`,
+  });
+  res.end(buf);
+});
+
+// 状态流转（接收人操作：接收/驳回/完成）
+route('POST', /^\/api\/gd\/orders\/([\w-]+)\/status$/, (m, body) => {
+  const o = getGdOrder(m[1]);
+  if (!o) return notFound('工单不存在');
+  const st = String(body.status || '');
+  if (!STATUS_LABEL[st]) return bad('非法状态');
+  const upd = updateGdOrder(o.id, { status: st, status_detail: String(body.detail || '') });
+  if (st === 'done') {
+    try { notifyOrderDone(upd, body.detail ? `说明：${body.detail}` : ''); } catch { }
+  }
+  return ok(upd);
+});
+
+// 手动触发完成通知（自动化任务完成后由各 runner 回调；这里提供手动入口与轮询入口）
+route('POST', /^\/api\/gd\/orders\/([\w-]+)\/notify-done$/, m => {
+  const o = getGdOrder(m[1]);
+  if (!o) return notFound('工单不存在');
+  const okN = notifyOrderDone(o, '（手动触发）');
+  return ok({ notified: okN });
+});

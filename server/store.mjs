@@ -400,3 +400,71 @@ export function listLtTasks({ kind = null, limit = 200, offset = 0 } = {}) {
   }
   return rows;
 }
+
+// ============ 工单中心（gd_orders） ============
+db.exec(`CREATE TABLE IF NOT EXISTS gd_orders (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,             -- 话术制作 | 话术巡检 | 话术优化
+  media TEXT,                     -- 文本 | 语音（话术制作可为空）
+  version TEXT,                   -- saas | 私有化（话术制作可为空）
+  engine TEXT,                    -- agent | 规则版（话术制作可为空）
+  receiver TEXT NOT NULL,         -- 指定接收人：三火 | 吉米
+  requirements TEXT,              -- 要点和交付要求
+  attachments TEXT,               -- 附件（JSON 数组：[{name,path,size}]）
+  tenant_id TEXT,                 -- 租户id（话术制作-私有化 默认公安saas）
+  bot_id TEXT,                    -- botid（话术巡检/优化必填）
+  period TEXT,                    -- 周期（巡检/优化必填）
+  due_date TEXT,                  -- 期望交付日期
+  auto_task TEXT,                 -- 关联自动化任务（JSON：{module, taskId}）
+  status TEXT NOT NULL DEFAULT 'submitted',   -- submitted | received | processing | done | rejected
+  status_detail TEXT,             -- 状态说明（如自动任务进度/驳回原因）
+  submitter TEXT,                 -- 提交人（登录账号）
+  created_at TEXT,
+  updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_gd_orders_status ON gd_orders(status);
+`);
+
+export function createGdOrder(id, fields) {
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const ser = v => (v === undefined || v === null) ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
+  db.prepare(`INSERT INTO gd_orders (id,type,media,version,engine,receiver,requirements,attachments,tenant_id,bot_id,period,due_date,auto_task,status,status_detail,submitter,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, ser(fields.type), ser(fields.media), ser(fields.version), ser(fields.engine), ser(fields.receiver),
+      ser(fields.requirements), ser(fields.attachments ?? '[]'), ser(fields.tenant_id), ser(fields.bot_id),
+      ser(fields.period), ser(fields.due_date), ser(fields.auto_task), fields.status || 'submitted',
+      ser(fields.status_detail), ser(fields.submitter), now, now);
+  return getGdOrder(id);
+}
+
+export function updateGdOrder(id, patch) {
+  const allowed = ['type','media','version','engine','receiver','requirements','attachments','tenant_id','bot_id','period','due_date','auto_task','status','status_detail'];
+  const sets = [], vals = [];
+  for (const k of allowed) {
+    if (patch[k] !== undefined) { sets.push(`${k}=?`); vals.push(typeof patch[k] === 'object' ? JSON.stringify(patch[k]) : patch[k]); }
+  }
+  sets.push('updated_at=?');
+  vals.push(new Date().toISOString().slice(0, 19).replace('T', ' '));
+  vals.push(id);
+  db.prepare(`UPDATE gd_orders SET ${sets.join(',')} WHERE id=?`).run(...vals);
+  return getGdOrder(id);
+}
+
+export function getGdOrder(id) {
+  const r = db.prepare('SELECT * FROM gd_orders WHERE id=?').get(id);
+  if (r) { r.attachments = JSON.parse(r.attachments || '[]'); try { r.auto_task = JSON.parse(r.auto_task || 'null'); } catch { r.auto_task = null; } }
+  return r;
+}
+
+export function listGdOrders({ status, type, limit = 200 } = {}) {
+  let sql = 'SELECT * FROM gd_orders';
+  const conds = [], vals = [];
+  if (status) { conds.push('status=?'); vals.push(status); }
+  if (type) { conds.push('type=?'); vals.push(type); }
+  if (conds.length) sql += ' WHERE ' + conds.join(' AND ');
+  sql += ' ORDER BY created_at DESC LIMIT ?';
+  vals.push(Math.min(500, Number(limit) || 200));
+  const rows = db.prepare(sql).all(...vals);
+  for (const r of rows) { r.attachments = JSON.parse(r.attachments || '[]'); try { r.auto_task = JSON.parse(r.auto_task || 'null'); } catch { r.auto_task = null; } }
+  return rows;
+}

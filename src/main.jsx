@@ -24,6 +24,8 @@ import ZjIssues from './pages/ZjIssues.jsx'
 import ZjTasks, { ZjTaskDetail } from './pages/ZjTasks.jsx'
 import XsNew from './pages/XsNew.jsx'
 import XsTasks, { XsTaskDetail } from './pages/XsTasks.jsx'
+import GdNew from './pages/GdNew.jsx'
+import GdOrders from './pages/GdOrders.jsx'
 import DemoNew from './pages/DemoNew.jsx'
 import DemoTasks, { DemoTaskDetail } from './pages/DemoTasks.jsx'
 import { LtSubmitForm, LtTasksList } from './pages/Leitu.jsx'
@@ -33,6 +35,20 @@ import './index.css'
 // 边界：AI测试（Agent自动优化）与 AI质检（Agent质检）仅面向大模型 Agent；
 //       AI巡检（巡检报告中心 / 规则版话术优化）仅面向规则版话术，问题不流入 AI测试。
 const navGroups = [
+  {
+    label: '工单中心',
+    icon: ClipboardList,
+    children: [
+      {
+        label: '工单管理',
+        icon: ClipboardList,
+        items: [
+          { to: '/gd/new', label: '工单提交', icon: FilePlus2, end: true },
+          { to: '/gd/orders', label: '工单库', icon: Library },
+        ],
+      },
+    ],
+  },
   {
     label: 'AI生产',
     icon: Sparkles,
@@ -288,6 +304,8 @@ createRoot(document.getElementById('root')).render(
     <Shell>
       <Routes>
         <Route path="/" element={<TaskSubmit />} />
+        <Route path="/gd/new" element={<GdNew />} />
+        <Route path="/gd/orders" element={<GdOrders />} />
         <Route path="/xj/submit" element={<XjSubmit />} />
         <Route path="/xj/reports" element={<XjReports />} />
         <Route path="/tasks" element={<Tasks />} />
