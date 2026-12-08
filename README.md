@@ -265,4 +265,6 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/cc.indata.spagent
 四类报告和正则种子库随仓库分发；巡检和质检取数优先使用已有 `data-sanhuo`，缺失时使用内置 `qushu-xunjian`，凭据仍来自系统凭据库。
 `GET /aiops/api/env/check`（需登录）检查技能、种子、Python 依赖与外部登录/凭据；依赖安装后可运行 `node --test tests/report-runtime.test.mjs`，在临时数据库中用合成输入验证四类报告，不写业务任务。
 
+DLC 的 `DescribeUserInfo(DataAuth)` 清单可能与实际执行权限不一致。2026-12-08 已对三张巡检明细表执行单日 `LIMIT 1` 只读探测并确认成功，表名固定在 `skills/qushu-xunjian/references/config.json` 的 `query.explicit_read_tables`。该配置仅补充项目的本地查询范围；腾讯云仍校验实际权限，已知列权限限制与只读 SQL 检查保留，清单中的相近表名不作为替代数据源。回归检查：`data/runtime/venv/bin/python -B tests/test_dlc_scope.py`。
+
 首次部署可以空库启动。SaaS 规则巡检依赖原环境导出的 `data/seed/regexlib.json`，补齐后重启即可导入。巡检报告、Agent 质检及 DLC 取数另需相应执行器和业务凭据。

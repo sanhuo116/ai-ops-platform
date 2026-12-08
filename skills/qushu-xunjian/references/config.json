@@ -9,6 +9,11 @@
   "max_poll_seconds": 300,
   "common_request": {},
   "query": {
+    "explicit_read_tables": [
+      "DataLakeCatalog.byai_bigdata.dwd_call_byrobotprod_inbound_instance_log_di",
+      "DataLakeCatalog.byai_bigdata.dwd_call_inbound_instance_sh_di",
+      "DataLakeCatalog.byai_bigdata.dwd_call_call_instance_sh_di"
+    ],
     "sql_field": "Sql",
     "sql_encoding": "base64",
     "task_id_field": "TaskId",

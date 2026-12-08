@@ -69,13 +69,13 @@ COLUMNS = ", ".join(name for name, _ in PRESET_FIELDS)
 
 
 def build_client():
-    """按 data-sanhuo 门槛流程构建客户端：钥匙串凭据 + 实时授权表/列白名单。"""
+    """钥匙串凭据 + 实时表/列清单 + 项目明确配置的只读来源。"""
     config = tq._load_json_file(str(CONFIG_PATH))
     ns = argparse.Namespace(credentials_keychain=True)
     secret_id, secret_key = tq.load_credentials(ns)
     uin = tq.load_uin(ns)
     grants = tq.fetch_authorized_table_grants(config, secret_id, secret_key, uin)
-    authorized_tables = tq._normalize_table_names([e["name"] for e in grants.values()])
+    authorized_tables = tq.query_table_scope(config, grants)
     return tq.TencentQueryClient(
         config,
         secret_id,

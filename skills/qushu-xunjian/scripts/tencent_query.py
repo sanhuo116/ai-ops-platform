@@ -1317,6 +1317,29 @@ def _configured_catalog_name(config: Optional[Dict[str, Any]]) -> str:
     return _normalize_table_name(value)
 
 
+def query_table_scope(
+    config: Dict[str, Any], grants: Dict[str, Dict[str, Any]]
+) -> List[str]:
+    """Local query scope, distinct from the cloud's actual permission decision.
+
+    DescribeUserInfo(DataAuth) may omit tables that the query service can read.
+    Project-approved, live-verified sources can be listed explicitly in config.
+    They must remain in the configured catalog/database. This never grants cloud
+    rights or suppresses cloud errors, and existing column restrictions remain.
+    """
+    explicit = config.get("query", {}).get("explicit_read_tables", [])
+    if not isinstance(explicit, list) or any(not isinstance(t, str) for t in explicit):
+        raise QueryClientError("query.explicit_read_tables 必须是完整表名数组")
+    prefix = [_configured_catalog_name(config), _configured_database_name(config)]
+    normalized = [_normalize_table_name(t) for t in _normalize_table_names(explicit)]
+    for table in normalized:
+        parts = table.split(".")
+        if (len(parts) != 3 or parts[:2] != prefix
+                or not all(re.fullmatch(r"[a-z_][a-z0-9_]*", p) for p in parts)):
+            raise QueryClientError("显式只读表必须使用配置的数据目录和数据库完整限定名")
+    return _normalize_table_names([entry["name"] for entry in grants.values()] + normalized)
+
+
 def _table_grant_for_reference(
     reference: str,
     column_authorizations: Optional[Dict[str, Dict[str, Any]]],
@@ -1396,9 +1419,9 @@ def _validate_sql(
             unauthorized.append(reference)
     if unauthorized:
         raise QueryClientError(
-            "SQL 引用了 DLC 未授权的表："
+            "SQL 引用了本地查询范围之外的表："
             + "、".join(unauthorized)
-            + "；只能使用当前账号授权表"
+            + "；仅允许授权清单或项目显式配置中的只读表，实际权限由腾讯云校验"
         )
     _validate_sql_columns(sql, column_authorizations, config)
 
@@ -1963,9 +1986,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             live_column_authorizations = fetch_authorized_table_grants(
                 config, secret_id, secret_key, uin
             )
-            live_authorized_tables = _normalize_table_names(
-                [entry["name"] for entry in live_column_authorizations.values()]
-            )
+            live_authorized_tables = query_table_scope(config, live_column_authorizations)
             supplied_tables = _normalize_table_names(args.authorized_tables)
             unauthorized_supplied = [
                 table
