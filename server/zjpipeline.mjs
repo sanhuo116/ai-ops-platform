@@ -278,8 +278,9 @@ async function stageNotify(taskId, task, deliver, io) {
   }
   // 拉群推送：三火 + 三火的飞书cli + 任务提交人 → 群内发 Word 报告 + 摘要
   const r = await pushZjTaskReportToGroup(task, deliver.days, { submitter: task.submitter });
-  log5(io, taskId, `notify: 拉群推送 ${r.sent}/${Object.keys(deliver.days).length} 天${r.fails.length ? `，失败 ${r.fails.join(',')}` : ''}${r.chatId ? `，群 ${r.groupName}` : ''}`);
-  return { ...r, groupName: r.groupName, chatId: r.chatId, groupCreated: r.groupCreated };
+  const fails = r.fails ?? [];
+  log5(io, taskId, `notify: 拉群推送 ${r.sent ?? 0}/${Object.keys(deliver.days).length} 天${fails.length ? `，失败 ${fails.join(',')}` : ''}${r.chatId ? `，群 ${r.groupName}` : ''}`);
+  return { ...r, fails, groupName: r.groupName, chatId: r.chatId, groupCreated: r.groupCreated };
 }
 
 // ---------------- 主流程 ----------------
@@ -300,13 +301,20 @@ export async function runZjTask(taskId, task, io) {
     if (!n) throw new Error('取数为 0 通：请检查 botId/companyId/时间段或更换通话来源');
     const insp = await stageInspect(taskId, task, io);
     const deliver = await stageDeliver(taskId, task, io);
-    const notify = await stageNotify(taskId, task, deliver, io);
+    // 飞书推送是附加动作：失败只记录，不影响质检任务结论（报告已落盘）
+    let notify;
+    try {
+      notify = await stageNotify(taskId, task, deliver, io);
+    } catch (e) {
+      notify = { ok: false, fails: [], error: String(e.message || e).slice(0, 200) };
+      log5(io, taskId, `notify: 推送失败（不影响质检结果）：${notify.error}`);
+    }
     const result = {
       summary: insp.summary,
       days: Object.fromEntries(Object.entries(deliver.days).map(([d, v]) =>
         [d, { file: path.basename(v.file), summary: v.dayData.summary }])),
       issues: deliver.issues,
-      notify: { ok: notify.ok ?? false, sent: notify.sent ?? 0, fails: notify.fails ?? [], skipped: !!notify.skipped, chatId: notify.chatId, groupName: notify.groupName, groupCreated: !!notify.groupCreated },
+      notify: { ok: notify.ok ?? false, sent: notify.sent ?? 0, fails: notify.fails ?? [], skipped: !!notify.skipped, chatId: notify.chatId, groupName: notify.groupName, groupCreated: !!notify.groupCreated, error: notify.error || '' },
       durationMs: Date.now() - t0,
     };
     updateZjTask(taskId, {
