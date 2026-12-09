@@ -1671,9 +1671,15 @@ server.listen(PORT, '127.0.0.1', () => console.log(`[aiops] http://127.0.0.1:${P
 
 // ============ 工单中心 ============
 import { createGdOrder, updateGdOrder, getGdOrder, listGdOrders } from './store.mjs';
-import { notifyOrderCreated, notifyOrderDone, orderSummary, resolveReceiverOpenId, sendText, STATUS_LABEL } from './gdnotify.mjs';
+import { notifyOrderCreated, notifyOrderDone, orderSummary, resolveReceiverOpenId, sendText, STATUS_LABEL, deriveStatus } from './gdnotify.mjs';
 
 const GD_UPLOAD = path.join(__dirname, '..', 'data', 'gd-attachments');
+// 标题兜底：未填则按「工单类型·形态」生成
+function order_fallback_title(fields) {
+  const t = String(fields.type || '').trim();
+  const m = String(fields.media || '').trim();
+  return [m, t].filter(Boolean).join('-') || '未命名工单';
+}
 fs.mkdirSync(GD_UPLOAD, { recursive: true });
 
 // 校验 + 自动化派发：按 wiki《工单中心》规则映射到平台模块
@@ -1729,6 +1735,8 @@ route('POST', /^\/api\/gd\/orders$/, async (m, body, q, req, headers) => {
   }
   const J = k => { try { return JSON.parse(fields[k] || 'null'); } catch { return null; } };
   const order = {
+    title: String(fields.title || '').trim() || (order_fallback_title(fields)),
+    tenant_name: String(fields.tenant_name || '').trim(),
     type: String(fields.type || '').trim(),
     media: String(fields.media || '').trim(),
     version: String(fields.version || '').trim(),
@@ -1790,12 +1798,17 @@ route('POST', /^\/api\/gd\/orders$/, async (m, body, q, req, headers) => {
   return ok({ id, auto, order: saved }, 201);
 });
 
-route('GET', /^\/api\/gd\/orders$/, (m, _b, q) => ok(listGdOrders({ status: q.get('status') || '', type: q.get('type') || '', limit: q.get('limit') || 200 })));
+route('GET', /^\/api\/gd\/orders$/, (m, _b, q) => {
+  let rows = listGdOrders({ type: q.get('type') || '', limit: q.get('limit') || 200 }).map(deriveStatus);
+  const st = q.get('status') || '';
+  if (st) rows = rows.filter(r => r.status === st);
+  return ok(rows);
+});
 
 route('GET', /^\/api\/gd\/orders\/([\w-]+)$/, m => {
   const o = getGdOrder(m[1]);
   if (!o) return notFound('工单不存在');
-  return ok(o);
+  return ok(deriveStatus(o));
 });
 
 route('GET', /^\/api\/gd\/orders\/([\w-]+)\/attachments\/(\d+)$/, (m, _b, _q, _req, _headers, res) => {
@@ -1815,7 +1828,7 @@ route('POST', /^\/api\/gd\/orders\/([\w-]+)\/status$/, (m, body) => {
   const o = getGdOrder(m[1]);
   if (!o) return notFound('工单不存在');
   const st = String(body.status || '');
-  if (!STATUS_LABEL[st]) return bad('非法状态');
+  if (!['done', 'processing', 'overdue'].includes(st)) return bad('非法状态（完成/制作中/已逾期）');
   const upd = updateGdOrder(o.id, { status: st, status_detail: String(body.detail || '') });
   if (st === 'done') {
     try { notifyOrderDone(upd, body.detail ? `说明：${body.detail}` : ''); } catch { }

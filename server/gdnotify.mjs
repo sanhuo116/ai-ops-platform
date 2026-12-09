@@ -25,7 +25,21 @@ function sendText(openId, text) {
 }
 
 const TYPE_LABEL = { '话术制作': '话术制作', '话术巡检': '话术巡检', '话术优化': '话术优化' };
-const STATUS_LABEL = { submitted: '已提交', received: '已接收', processing: '处理中', done: '已完成', rejected: '已驳回' };
+// 工单状态：完成 / 制作中 / 已逾期（逾期由期望完成日期推导，见 deriveStatus）
+const STATUS_LABEL = { done: '完成', processing: '制作中', overdue: '已逾期' };
+
+// 逾期推导：未完成且期望完成日期已过 → 已逾期；旧状态（submitted/received/rejected 复盘）归一为制作中
+export function deriveStatus(order) {
+  if (order.status === 'done') return order;
+  // 先判逾期（任何未完成状态都可能已逾期）
+  const due = String(order.due_date || '').slice(0, 10);
+  if (due && /^\d{4}-\d{2}-\d{2}$/.test(due) && due < new Date().toISOString().slice(0, 10)) {
+    return { ...order, status: 'overdue' };
+  }
+  // 旧状态归一为制作中
+  if (order.status === 'submitted' || order.status === 'received' || order.status === 'rejected') return { ...order, status: 'processing' };
+  return order;
+}
 
 export function orderSummary(order) {
   const L = [];

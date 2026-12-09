@@ -28,6 +28,8 @@ const Select = ({ value, onChange, options, placeholder }) => (
 )
 
 export default function GdNew() {
+  const [title, setTitle] = useState('')
+  const [tenantName, setTenantName] = useState('')
   const [type, setType] = useState('')
   const [media, setMedia] = useState('')
   const [version, setVersion] = useState('')
@@ -52,6 +54,8 @@ export default function GdNew() {
     setSubmitting(true); setError('')
     try {
       const fd = new FormData()
+      fd.append('title', title || [media, type].filter(Boolean).join('-'))
+      fd.append('tenant_name', tenantName)
       fd.append('type', type)
       if (media) fd.append('media', media)
       if (version) fd.append('version', version)
@@ -76,7 +80,7 @@ export default function GdNew() {
       <div className="p-6 lg:p-8 max-w-3xl mx-auto space-y-4">
         <div className="card p-6 space-y-3">
           <div className="flex items-center gap-2 text-success font-medium">
-            <CheckCircle2 size={20} /> 工单已提交：{done.id}
+            <CheckCircle2 size={20} /> 工单已提交：{done.order?.title || done.id}
           </div>
           <div className="text-sm text-muted-foreground">
             已通过飞书通知接收人「{done.order?.receiver}」。
@@ -95,7 +99,7 @@ export default function GdNew() {
           )}
           <div className="flex gap-2 pt-1">
             <a href={appPath('/gd/orders')} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground hover:opacity-90">查看工单库</a>
-            <button onClick={() => { setDone(null); setType(''); setFiles([]); setRequirements('') }}
+            <button onClick={() => { setDone(null); setType(''); setFiles([]); setRequirements(''); setTitle(''); setTenantName('') }}
               className="rounded-lg border border-border px-4 py-2 text-sm hover:bg-secondary">再提一单</button>
           </div>
         </div>
@@ -112,6 +116,12 @@ export default function GdNew() {
       </div>
 
       <div className="card p-5 space-y-5">
+        <Field label="标题" required hint="工单名称，留空自动按「形态-类型」生成">
+          <input value={title} onChange={e => setTitle(e.target.value)}
+            placeholder="如 泸州挪车-催促车主挪车话术制作"
+            className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
+        </Field>
+
         <Field label="工单类型" required>
           <div className="flex gap-2">
             {TYPES.map(t => (
@@ -184,6 +194,12 @@ export default function GdNew() {
                   ))}
                 </div>
               )}
+            </Field>
+
+            <Field label="租户名称" required hint="如 公安SaaS测试账号 / 九江文旅">
+              <input value={tenantName} onChange={e => setTenantName(e.target.value)}
+                placeholder="如 公安SaaS测试账号"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
             </Field>
 
             <Field label="租户id" required hint={isMake && version === '私有化' ? '私有化默认公安saas测试账号' : ''}>
