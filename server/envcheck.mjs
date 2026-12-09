@@ -90,7 +90,7 @@ except Exception as e:
 }
 
 export function checkPython() {
-  const modules = ['PIL', 'docx', 'openpyxl', 'requests', 'websockets', 'xlrd', 'pypdf'];
+  const modules = ['PIL', 'docx', 'openpyxl', 'requests', 'websockets', 'xlrd', 'pypdf', 'pandas'];
   const probe = `
 import importlib, json
 missing = []

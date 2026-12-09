@@ -41,15 +41,15 @@ def main():
     files = []
     for pat in args.inputs:
         files.extend(sorted(glob.glob(pat)))
-    all_rows = []
+    reports = []
     for f in files:
         if not Path(f).exists():
             continue
         calls = load_calls(Path(f))
         for c in calls:
-            all_rows.append(eng.inspect(c).to_dict())
-    sm = summarize([type("R", (), {"verdict": r["verdict"], "score": r["score"],
-                                   "redline_hits": [], "deductions": []})() for r in all_rows])
+            reports.append(eng.inspect(c))
+    all_rows = [r.to_dict() for r in reports]
+    sm = summarize(reports)
     out = Path(args.out) if args.out else Path.cwd()
     out.mkdir(parents=True, exist_ok=True)
     (out / "质检明细.json").write_text(json.dumps(all_rows, ensure_ascii=False, indent=1), encoding="utf-8")

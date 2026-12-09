@@ -109,12 +109,9 @@ from zhijian.grounding import Grounding
 sc = load_scenario(${JSON.stringify(path.basename(scenarioDir))})
 eng = RuleEngine(sc)
 assets = Path(${JSON.stringify(scenarioDir)}) / "assets"
-if (assets / "大模型提示词_全文.md").exists():
-    try:
-        eng.fb = build_factbase(assets)
-        eng.g = Grounding.build(eng.fb, sc.lexicon)
-    except Exception as e:
-        print("factbase skip:", e, file=sys.stderr)
+if assets.exists():
+    eng.fb = build_factbase(assets)
+    eng.g = Grounding.build(eng.fb, sc.lexicon)
 eng.lx = sc.lexicon
 
 calls = []
@@ -125,17 +122,18 @@ for line in Path(${JSON.stringify(path.join(taskDir, 'calls.jsonl'))}).read_text
     tsv = "\\n".join(f"{i:04d}:{t.get('role','ME')}:{t.get('text','')}" for i, t in enumerate(turns))
     calls.append(make_call(str(o.get("id")), tsv, {"tpl": o.get("tpl", ""), "day": o.get("day", "")}))
 
-reports = [eng.inspect(c).to_dict() for c in calls]
-sm = summarize([type("R", (), {"verdict": r["verdict"], "score": r["score"], "redline_hits": [], "deductions": []})() for r in reports])
+inspections = [eng.inspect(c) for c in calls]
+reports = [r.to_dict() for r in inspections]
+sm = summarize(inspections)
 
 from collections import defaultdict
 by_day = defaultdict(list)
-for r in reports:
-    by_day[str(r["meta"].get("day") or "unknown")].append(r)
+for r in inspections:
+    by_day[str(r.meta.get("day") or "unknown")].append(r)
 days = {}
 for day, rs in sorted(by_day.items()):
-    dsm = summarize([type("R", (), {"verdict": r["verdict"], "score": r["score"], "redline_hits": [], "deductions": []})() for r in rs])
-    days[day] = {"summary": dsm, "reports": rs}
+    dsm = summarize(rs)
+    days[day] = {"summary": dsm, "reports": [r.to_dict() for r in rs]}
 
 print("ZJDONE" + json.dumps({"reports": reports, "summary": sm, "days": days}, ensure_ascii=False))
 `;
