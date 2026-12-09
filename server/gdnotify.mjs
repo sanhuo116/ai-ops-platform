@@ -35,7 +35,7 @@ async function send(args, options = {}) {
   try {
     const r = await run('lark-cli', ['im', '+messages-send', '--as', 'bot', '--format', 'json', ...args], {
       encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024,
-      env: { ...process.env, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' }, ...options,
+      env: notificationEnv(), ...options,
     });
     return parseDelivery(r.stdout, r.stderr);
   } catch (e) {
@@ -43,6 +43,11 @@ async function send(args, options = {}) {
     if (!result.code && !e.stderr) result.error = e.killed ? '飞书发送超时，请检查通知状态后重试' : '飞书命令执行失败，请检查 lark-cli 配置';
     return result;
   }
+}
+
+export function notificationEnv() {
+  const proxy = process.env.AIOPS_FEISHU_PROXY || process.env.HTTPS_PROXY || 'http://127.0.0.1:7897';
+  return { ...process.env, HTTPS_PROXY: proxy, HTTP_PROXY: proxy, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' };
 }
 
 export function sendText(openId, text, key) {
@@ -85,20 +90,20 @@ export function orderSummary(order) {
   return L.join('\n');
 }
 
-export async function notifyOrderCreated(order, autoInfo, sender = sendText) {
-  const { openId } = resolveReceiverOpenId(order.receiver);
+export async function notifyOrderCreated(order, autoInfo, sender = sendText, resolver = resolveReceiverOpenId) {
+  const { openId } = resolver(order.receiver);
   if (!openId) return { ok: false, error: `接收人「${order.receiver}」尚未配置飞书身份，请联系管理员` };
   const head = ['📥 新工单待处理', autoInfo ? `自动任务：${autoInfo}` : '本工单需人工处理', ''].join('\n');
   return { ...await sender(openId, head + orderSummary(order), `gd-new-${order.id}`), receiver: order.receiver, openId };
 }
 
 // 主通知成功后异步发送附件；附件失败可通过工单链接下载。
-export async function notifyOrderAttachments(order) {
-  const { openId } = resolveReceiverOpenId(order.receiver);
+export async function notifyOrderAttachments(order, resolver = resolveReceiverOpenId, channel = send) {
+  const { openId } = resolver(order.receiver);
   if (!openId) return;
   for (const [i, a] of (order.attachments || []).slice(0, 10).entries()) {
     if (!a.path || !fs.existsSync(a.path)) continue;
-    const r = await send(['--user-id', openId, '--file', path.basename(a.path), '--idempotency-key', `gd-file-${order.id}-${i}`], { cwd: path.dirname(a.path), timeout: 60000 });
+    const r = await channel(['--user-id', openId, '--file', path.basename(a.path), '--idempotency-key', `gd-file-${order.id}-${i}`], { cwd: path.dirname(a.path), timeout: 60000 });
     if (!r.ok) console.error(`[gdnotify] ${order.id} attachment ${i}: ${r.error}`);
   }
 }

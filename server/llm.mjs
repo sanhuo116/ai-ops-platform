@@ -8,7 +8,7 @@ const MODEL = process.env.BYAI_MODEL || 'deepseek-v4.1-flash';
 
 // OpenAI 兼容 chat/completions；网关会做模型别名映射，按窗口配置请求 MODEL 即可
 // extra: 透传额外请求参数（如 chat_template_kwargs 关闭思考模式）；5xx/504 自动重试
-export async function chat(messages, { maxTokens = 4096, temperature = 0.3, timeoutMs = 65000, retries = 2, extra = {} } = {}) {
+export async function chat(messages, { maxTokens = 4096, temperature = 0.3, timeoutMs = 65000, retries = 2, extra = {}, dispatcher } = {}) {
   const key = getKey();
   if (!key) throw new Error('未找到 BYAI_API_KEY（环境变量或钥匙串 dsh-llm/BYAI_API_KEY 均无）');
   const body = JSON.stringify({ model: MODEL, messages, max_tokens: maxTokens, temperature, ...extra });
@@ -20,7 +20,7 @@ export async function chat(messages, { maxTokens = 4096, temperature = 0.3, time
       const res = await fetch(`${BASE}/chat/completions`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body, signal: ctrl.signal,
+        body, signal: ctrl.signal, ...(dispatcher ? { dispatcher } : {}),
       });
       if (!res.ok) {
         const t = await res.text().catch(() => '');

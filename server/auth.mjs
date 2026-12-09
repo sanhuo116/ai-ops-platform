@@ -57,7 +57,7 @@ const errors = {
 const NO_AUTH = process.env.AIOPS_NO_AUTH === '1';
 
 async function verifyGovaide(session) {
-  if (NO_AUTH) return { name: '本地模式' };
+  if (NO_AUTH) return { id: 'local-mode', name: '本地模式' };
   if (!session || !/^[\w-]{43}$/.test(session)) return null;
   // The production endpoint checks the database session and active account. Never use the dev port.
   const response = await fetch('http://127.0.0.1:13000/ga/api/auth/me', {
@@ -66,7 +66,8 @@ async function verifyGovaide(session) {
   if (response.status === 401 || response.status === 403) return null;
   if (!response.ok) throw new Error('AICRM unavailable');
   const { user } = await response.json();
-  return user?.id && user.status === 'active' && user.role !== 'ma_report_viewer' ? { name: user.name } : null;
+  return user?.id && user.status === 'active' && user.role !== 'ma_report_viewer'
+    ? { id: String(user.id), name: user.name, email: user.email || user.enterprise_email || '', unionId: user.union_id || user.unionId || user.feishu_union_id || '', notificationOpenId: user.feishu_open_id || user.feishuOpenId || '' } : null;
 }
 
 // Returns true only when the business router may handle this request.
@@ -120,10 +121,10 @@ export async function authorize(req, res, url, verify = verifyGovaide) {
   if (req.method === 'GET' && /^\/aiops\/(?:assets\/[\w.-]+\.(?:js|css)|favicon(?:-\d+\.png|\.svg))$/.test(p)) return true;
   // 本地免登录：不校验会话，直接放行（页面与 API）
   if (NO_AUTH) {
-    req.user = { name: '本地模式' };
+    req.user = { id: 'local-mode', name: '本地模式' };
     if (p === BASE + '/api/auth/me' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ name: '本地模式' }));
+      return res.end(JSON.stringify(req.user));
     }
     return true;
   }

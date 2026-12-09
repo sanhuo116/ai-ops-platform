@@ -2,11 +2,14 @@ import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState } from 'react'
 import { RefreshCw, Inbox, Clock, Loader2, CheckCircle2, XCircle, Download, Send } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
+import GdWorkflow from '../components/GdWorkflow.jsx'
+import { GD_STATUS_LABELS } from '../gdOperationSpec.js'
 import { gdOrderStatus, gdCreatedAt } from '../gdOrderView.js'
 
 // 工单库：全部工单 + 状态展示 + 详情抽屉（附件下载 / 状态流转 / 完成通知）
 
 const STATUS = {
+  ...Object.fromEntries(Object.entries(GD_STATUS_LABELS).map(([k,label])=>[k,{label,cls:'bg-secondary text-secondary-foreground',icon:Clock}])),
   submitted: { label: '已提交', cls: 'bg-secondary text-secondary-foreground', icon: Inbox },
   received: { label: '已接收', cls: 'bg-info-weak text-info-strong', icon: Clock },
   processing: { label: '制作中', cls: 'bg-warning-weak text-warning-strong', icon: Loader2 },
@@ -27,6 +30,8 @@ function StatusBadge({ s }) {
 
 export default function GdOrders() {
   const [rows, setRows] = useState([])
+  const [user,setUser]=useState(null)
+  useEffect(()=>{apiFetch('/api/auth/me').then(r=>r.json()).then(setUser).catch(()=>{})},[])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('')
   const [sel, setSel] = useState(null)
@@ -42,12 +47,15 @@ export default function GdOrders() {
 
   const load = async () => {
     setLoading(true)
+    try {
     const r = await apiFetch('/api/gd/orders?limit=500')
     const d = await r.json()
     setRows(Array.isArray(d) ? d : (d.rows || []))
-    setLoading(false)
+    } catch(e) { setNotice(e.message) }
+    finally {setLoading(false)}
   }
   useEffect(() => { load() }, [])
+  useEffect(()=>{const t=setInterval(()=>{load();if(sel?.id)refreshSel(sel.id)},5000);return()=>clearInterval(t)},[sel?.id])
 
   const refreshSel = async id => {
     const r = await apiFetch(`/api/gd/orders/${id}`)
@@ -160,7 +168,7 @@ export default function GdOrders() {
 
       {sel && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={() => setSel(null)}>
-          <div className="w-full max-w-xl bg-background border-l border-border overflow-auto" onClick={e => e.stopPropagation()}>
+          <div className="w-full max-w-4xl bg-background border-l border-border overflow-auto" onClick={e => e.stopPropagation()}>
             <div className="p-5 space-y-4">
               <div className="flex items-center gap-3">
                 <h2 className="text-lg font-semibold font-mono">{sel.id}</h2>
@@ -171,7 +179,7 @@ export default function GdOrders() {
                 <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">类型</span><span>{sel.type}</span></div>
                 <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">形态/版本</span><span>{[sel.media, sel.version, sel.engine].filter(Boolean).join(' · ') || '—'}</span></div>
                 <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">接收人</span><span>{sel.receiver}</span></div>
-                <div className="flex gap-2">
+                {!sel.workflow && <div className="flex gap-2">
                   <span className="text-muted-foreground w-24 shrink-0">飞书通知</span>
                   <span className="flex-1 text-xs">
                     {sel.notification?.status === 'sent'
@@ -182,6 +190,7 @@ export default function GdOrders() {
                     {sel.notification?.messageId && <span className="block text-muted-foreground break-all">回执：{sel.notification.messageId}</span>}
                   </span>
                 </div>
+                }
                 {sel.tenant_id && <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">租户id</span><span className="font-mono text-xs">{sel.tenant_id}</span></div>}
                 {sel.bot_id && <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">botid</span><span className="font-mono text-xs">{sel.bot_id}</span></div>}
                 {sel.period && <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">周期</span><span>{sel.period}</span></div>}
@@ -225,7 +234,7 @@ export default function GdOrders() {
                 )}
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              {sel.workflow ? <GdWorkflow order={sel} user={user} onChange={o=>{setSel(o);load()}}/> : <div className="flex flex-wrap gap-2">
                 {sel.notification?.status !== 'sent' && (
                   <button onClick={() => notifyCreated(sel.id)} disabled={notifying}
                     className="rounded-lg border border-border px-3 py-1.5 text-xs inline-flex items-center gap-1 disabled:opacity-50">
@@ -253,6 +262,7 @@ export default function GdOrders() {
                   </button>
                 )}
               </div>
+              }
               {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
             </div>
           </div>

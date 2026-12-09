@@ -1,0 +1,2 @@
+import {execFile} from 'node:child_process';import {promisify} from 'node:util';import {fileURLToPath} from 'node:url';import {pythonBin} from './skillpaths.mjs';
+export async function probeBundle(fp){const {stdout}=await promisify(execFile)(pythonBin(),[fileURLToPath(new URL('./probe_bundle.py',import.meta.url)),fp],{timeout:60000,maxBuffer:1048576});const j=JSON.parse(stdout);const bots=(j.bots||[]).map(x=>String(typeof x==='object'?x.id||x.botId:x));if(!bots.length)throw Error('话术包内未识别到bot');return{...j,bots};}

@@ -45,7 +45,7 @@ test('真实 CLI 封装异步发送、持久化失败和成功、重启后不重
   try {
     fs.mkdirSync(path.join(dir, 'server'));
     fs.mkdirSync(path.join(dir, 'bin'));
-    for (const name of ['store.mjs', 'gdnotify.mjs', 'gddelivery.mjs']) {
+    for (const name of ['store.mjs', 'gdnotify.mjs', 'gddelivery.mjs', 'gdchannel.mjs']) {
       fs.copyFileSync(new URL('../server/' + name, import.meta.url), path.join(dir, 'server', name));
     }
     fs.writeFileSync(path.join(dir, 'bin/lark-cli'), `#!${process.execPath}

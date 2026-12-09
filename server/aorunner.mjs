@@ -3,6 +3,7 @@
 // 未外呼模式：BOTID + 知识库/需求文档 → 拆解政策 → 设计用例 → freeze → 真实 run → 归因
 // 回归模式：质检问题 → LLM 生成单案 casebank → freeze → run → review（ao_regressions）
 import fs from 'node:fs';
+import { buildMaterialLedger } from './gdmaterialledger.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -206,6 +207,11 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
       } catch (e) {
         log(`台账生成（${n} 条知识）失败：${String(e.message || e).slice(0, 90)}，减半重试`);
       }
+    }
+    if(task.params?.gdMaterials?.length) {
+      const materialEntries=await buildMaterialLedger(task.params.gdMaterials);
+      ledger.entries=[...(ledger.entries||[]),...materialEntries];
+      log(`工单材料台账：已逐段处理 ${task.params.gdMaterials.length} 份，提取 ${materialEntries.length} 条`);
     }
     fs.writeFileSync(ledgerFile, JSON.stringify(ledger, null, 1));
     log(`政策台账：${ledger.entries?.length || 0} 条`);

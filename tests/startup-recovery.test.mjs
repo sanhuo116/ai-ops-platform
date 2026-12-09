@@ -15,6 +15,7 @@ test('完整服务重启保留失败终态，历史超限任务停止，匿名 A
   let child;
   try {
     fs.cpSync(path.join(root, 'server'), path.join(dir, 'server'), { recursive: true });
+    fs.mkdirSync(path.join(dir,'src'));fs.copyFileSync(path.join(root,'src/gdOperationSpec.js'),path.join(dir,'src/gdOperationSpec.js'));
     for (const name of ['skills', 'seed']) fs.symlinkSync(path.join(root, name), path.join(dir, name), 'dir');
     const fixture = spawnSync(process.execPath, ['--input-type=module', '-e', `
 import {createKwTask,updateKwTask,db} from './server/store.mjs';
@@ -25,7 +26,7 @@ createKwTask('capped',{question:'合成测试'});updateKwTask('capped',{status:'
     const sock = net.createServer();await new Promise(r => sock.listen(0, '127.0.0.1', r));
     const port = sock.address().port;await new Promise(r => sock.close(r));
     let logs = '';
-    child = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...process.env, PORT: String(port), KW_MAX_ATTEMPTS: '6' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...process.env, PORT: String(port), KW_MAX_ATTEMPTS: '6', AIOPS_BROWSER_WORKER: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', b => { logs += b; });child.stderr.on('data', b => { logs += b; });
     let ready = false;
     for (let i = 0; i < 70; i++) {

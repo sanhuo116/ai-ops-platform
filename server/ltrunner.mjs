@@ -74,7 +74,7 @@ export async function runLtTask(task, { log = () => { } } = {}) {
   const id = task.id;
   const dir = ensureDir(id);
   const kind = task.kind;
-  const sceneId = Number(task.sceneId || DEFAULT_SCENE);
+  const sceneId = Number(task.sceneId || task.scene_id || DEFAULT_SCENE);
   const name = String(task.name || '').trim();
   if (!name) throw new Error('名称不能为空');
 

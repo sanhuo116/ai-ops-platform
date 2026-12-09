@@ -1,7 +1,7 @@
 // 截止日期按本机日历日计算，当天结束前不算逾期；完成、驳回保留原状态。
 export function gdOrderStatus(order, now = new Date()) {
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-  return ['submitted', 'received', 'processing'].includes(order.status)
+  return ['submitted', 'received', 'processing', 'dispatching', 'task_failed', 'awaiting_receiver', 'awaiting_acceptance', 'rework'].includes(order.status)
     && /^\d{4}-\d{2}-\d{2}$/.test(order.due_date || '') && order.due_date < today
     ? 'overdue' : order.status
 }
