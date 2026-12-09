@@ -9,7 +9,7 @@ const TEMPLATES = [
     id: 'saas-general', scenario: '语音 - SaaS', name: '通用模板',
     desc: '适用于语音 SaaS 场景', skill: 'saas-xunjian-tongyong', ready: true,
     inputKind: 'calls',
-    hint: '上传外呼通话记录，或填租户号+月份自动取数',
+    hint: '上传外呼通话记录，或填租户号+报告周期自动取数',
   },
   {
     id: 'hangzhou-shebao', scenario: '文本', name: '杭州社保',
@@ -51,7 +51,6 @@ export default function XjSubmit() {
   const [remarks, setRemarks] = useState('')
   const [files, setFiles] = useState([])
   const [tenantId, setTenantId] = useState('')
-  const [periodYm, setPeriodYm] = useState('')
   const [metricsJson, setMetricsJson] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [toast, setToast] = useState(null)
@@ -106,15 +105,15 @@ export default function XjSubmit() {
     if (tpl.scenario !== scenario) return showToast('模板与业务场景不匹配', 'err')
     if (!tenant.trim()) return showToast('请填写租户名称', 'err')
     if (!start || !end) return showToast('请选择报告周期', 'err')
+    if(start>end)return showToast('报告开始日期不能晚于结束日期', 'err')
     const nImg = files.filter(f => /\.(png|jpe?g)$/i.test(f.name)).length
     const nDocx = files.filter(f => /\.docx$/i.test(f.name)).length
     const nSheet = files.filter(f => /\.(xlsx|xls|csv)$/i.test(f.name)).length
     const nJson = files.filter(f => /\.json$/i.test(f.name)).length
     if (tpl.inputKind === 'calls') {
-      // 数据来源二选一：租户号+月份自动取数（qushu-xunjian） 或 上传通话记录
+      // 数据来源二选一：租户号+报告周期自动取数（qushu-xunjian） 或 上传通话记录
       if (!files.length) {
         if (!/^\d+$/.test(tenantId.trim())) return showToast('未上传通话记录时，请填写租户号（数字）以便自动取数', 'err')
-        if (!/^\d{6}$/.test(periodYm.trim())) return showToast('请填写取数月份（格式 yyyyMM，如 202610）', 'err')
       }
     } else if (tpl.inputKind === 'metrics-images') {
       if (!metricsJson.trim()) return showToast('杭州社保模板需在「巡检指标」中填写数据', 'err')
@@ -130,7 +129,7 @@ export default function XjSubmit() {
       tenant: tenant.trim(), scenario, templateId: tpl.id, template: tpl.name,
       skill: tpl.skill, taskName: `${tpl.name}巡检`,
       periodStart: start, periodEnd: end, remarks: remarks.trim(),
-      tenantId: tenantId.trim(), periodYm: periodYm.trim(),
+      tenantId: tenantId.trim(),
       metricsJson: metricsJson.trim() || undefined,
     }
     const fd = new FormData()
@@ -158,7 +157,7 @@ export default function XjSubmit() {
         <div>
           <div className="text-[11px] font-semibold tracking-widest text-accent-foreground uppercase">New Request</div>
           <h1 className="mt-1 text-2xl font-semibold text-foreground">提交巡检需求</h1>
-          <p className="mt-1 text-sm text-muted-foreground">填写巡检基础信息；按租户号+月份自动取数（qushu-xunjian），提交后系统调用对应 skill 自动生成报告。</p>
+          <p className="mt-1 text-sm text-muted-foreground">填写巡检基础信息，按租户号和报告起止日期自动取数并生成报告。</p>
         </div>
         <div className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-sm text-muted-foreground">
           <span className="h-2 w-2 rounded-full bg-success inline-block" />服务运行正常
@@ -274,27 +273,21 @@ export default function XjSubmit() {
               </fieldset>
             )}
 
-            {/* 数据来源：自动取数（租户号+月份） 或 上传 */}
+            {/* 数据来源：自动取数（租户号+报告周期） 或 上传 */}
             {tplShowFetch && (
               <fieldset>
                 <legend className="text-sm font-medium mb-2.5">通话数据来源 <span className="text-destructive">*</span>
-                  <span className="ml-2 text-xs font-normal text-muted-foreground">二选一：按租户号+月份自动取数（推荐） / 上传通话记录</span>
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">二选一：按租户号+报告周期自动取数（推荐） / 上传通话记录</span>
                 </legend>
-                <div className="grid sm:grid-cols-3 gap-3 items-end">
+                <div className="grid sm:grid-cols-2 gap-3 items-end">
                   <label className="block">
                     <span className="text-xs text-muted-foreground flex items-center gap-1 mb-1.5"><Database size={12} />租户号（DLC company_id）</span>
                     <input value={tenantId} onChange={e => setTenantId(e.target.value.replace(/[^\d]/g, ''))}
                       placeholder="如 97714"
                       className="w-full rounded-lg border border-input bg-card px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-ring" />
                   </label>
-                  <label className="block">
-                    <span className="text-xs text-muted-foreground mb-1.5 block">取数月份</span>
-                    <input value={periodYm} onChange={e => setPeriodYm(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
-                      placeholder="如 202610"
-                      className="w-full rounded-lg border border-input bg-card px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-ring" />
-                  </label>
                   <div className="text-[11px] text-muted-foreground leading-5 pb-1">
-                    填写租户号+月份后，系统调用 <code className="bg-secondary rounded px-1">qushu-xunjian</code> 直接从数仓取当月外呼明细（逐日分片+对账），无需上传通话记录。
+                    填写租户号后，系统按上方报告起止日期读取外呼明细（含首尾两天），支持单日、任意天数及跨月，逐日核对行数。
                   </div>
                 </div>
               </fieldset>
@@ -304,7 +297,7 @@ export default function XjSubmit() {
             <div>
               <div className="text-sm font-medium mb-2">
                 {tplUploadLabel}
-                {tpl.optionalUpload && <span className="ml-1 text-[10px] rounded-full bg-secondary px-1.5 py-0.5 text-muted-foreground">已填租户号+月份可不传</span>}
+                {tpl.optionalUpload && <span className="ml-1 text-[10px] rounded-full bg-secondary px-1.5 py-0.5 text-muted-foreground">已填租户号+报告周期可不传</span>}
               </div>
               <div
                 onDragOver={e => { e.preventDefault(); setDrag(true) }}
@@ -382,7 +375,7 @@ export default function XjSubmit() {
             <h3 className="text-sm font-semibold">执行说明</h3>
             <ul className="mt-2 space-y-1.5 text-xs text-muted-foreground">
               <li>· 语音 SaaS 模板由 saas-xunjian-tongyong 生成 DOCX</li>
-              <li>· 通话数据：租户号+月份走 qushu-xunjian 数仓取数（逐日分片+行数对账）</li>
+              <li>· 通话数据：租户号+报告周期走 qushu-xunjian 数仓取数（逐日分片+行数对账）</li>
               <li>· 报告周期取取数覆盖范围核对后写入</li>
               <li>· 失败任务可在报告提取中一键重试</li>
             </ul>

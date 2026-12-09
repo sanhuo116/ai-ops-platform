@@ -64,7 +64,7 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
   if(kind==='xj'){
    const def=templates[p.templateId];if(!def?.ready)throw Error('报告模板执行器不可用');
    const files=fileIndexes(p.reportFiles).map(i=>order.attachments[i]).map(a=>({name:a.name,size:a.size,abs:a.path}));
-   create('xj',id,()=>xj.createRequest(id,{tenant:p.tenantName,scenario:order.media||'',templateId:p.templateId,template:def.name||p.templateId,skill:def.skill,taskName:`工单${order.id}`,periodStart:p.periodStart,periodEnd:p.periodEnd,period:'',remarks:p.remarks||order.requirements||'',files:JSON.stringify(files),tenantId:p.tenantId||null,periodYm:p.periodYm||null,metricsJson:p.metricsJson||null}));
+   create('xj',id,()=>xj.createRequest(id,{tenant:p.tenantName,scenario:order.media||'',templateId:p.templateId,template:def.name||p.templateId,skill:def.skill,taskName:`工单${order.id}`,periodStart:p.periodStart,periodEnd:p.periodEnd,period:'',remarks:p.remarks||order.requirements||'',files:JSON.stringify(files),tenantId:p.tenantId||null,metricsJson:p.metricsJson||null}));
   }
   if(kind==='zj'){
    let kbPath='';

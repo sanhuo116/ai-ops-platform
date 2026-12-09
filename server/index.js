@@ -1,3 +1,4 @@
+import { reportRange } from './xjrange.mjs';
 // server/index.js —— 平台 HTTP 服务：API + 静态资源 + 任务队列
 import http from 'node:http';
 import { authorize, BASE } from './auth.mjs';
@@ -545,7 +546,7 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
   const def = TEMPLATE_EXEC[templateId];
   if (!tenant) return bad('租户名称必填');
   if (!def) return bad(`未知模板 ${templateId}`);
-  if (!payload.periodStart || !payload.periodEnd) return bad('报告周期必填');
+  let range;try{range=reportRange(payload.periodStart,payload.periodEnd,periodYm);}catch(e){return bad(e.message);}
   if (!def.ready) return bad(`模板「${templateId}」执行器尚未接入`);
 
   // metricsJson 兼容两种形态：前端传字符串；直接调 API 传对象
@@ -564,7 +565,6 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
   if (templateId === 'saas-general') {
     if (!parsed.files.length) {
       if (!/^\d+$/.test(tenantId)) return bad('请填写租户号（数字，如 97714）以便自动取数，或上传通话记录文件');
-      if (!/^\d{6}$/.test(periodYm)) return bad('请填写取数月份（格式 yyyyMM，如 202610）');
     }
   } else if (templateId === 'hangzhou-shebao') {
     if (!metricsJson) return bad('杭州社保模板需要在表单中填写指标数据（接待量、咨询量等）');
@@ -598,8 +598,8 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
     template: payload.template || def.name || templateId,
     skill: def.skill,
     taskName: payload.taskName || def.taskName || '',
-    periodStart: payload.periodStart,
-    periodEnd: payload.periodEnd,
+    periodStart: range.start,
+    periodEnd: range.end,
     period: '',
     remarks: String(payload.remarks || ''),
     files: JSON.stringify(fileRecords),

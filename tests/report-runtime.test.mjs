@@ -23,7 +23,7 @@ test('四类报告通过真实执行器生成，种子导入幂等且业务库�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-report-test-'));
   try {
     fs.mkdirSync(path.join(dir, 'server'));
-    for (const f of ['store.mjs', 'xjstore.mjs', 'xjrunner.mjs', 'skillpaths.mjs']) {
+    for (const f of ['store.mjs', 'xjstore.mjs', 'xjrunner.mjs', 'xjrange.mjs', 'skillpaths.mjs']) {
       fs.copyFileSync(path.join(root, 'server', f), path.join(dir, 'server', f));
     }
     for (const name of ['skills', 'seed']) fs.symlinkSync(path.join(root, name), path.join(dir, name), 'dir');
