@@ -91,10 +91,9 @@ export function parseKb(bundle) {
   for (const k of bundle.knowledgeBase || []) {
     const std = (k.standardQuestion || '').trim();
     let sims = [];
-    const sim = k.similarityQuestion ?? k.similarQuestionList;
-    const simArr = typeof sim === 'string'
+    const simArr = [k.similarityQuestion, k.similarQuestionList].flatMap(sim => typeof sim === 'string'
       ? (['', '[]', 'null', 'None'].includes(sim.trim()) ? [] : safeParseOrSplit(sim))
-      : Array.isArray(sim) ? sim : [];
+      : Array.isArray(sim) ? sim : []);
     for (const x of simArr) { const v = String(x).trim(); if (v && v !== '[]' && v !== 'null') sims.push(v); }
 
     let tgt = null;

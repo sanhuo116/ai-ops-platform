@@ -664,6 +664,8 @@ export async function runTask(taskId, task, io) {
 
     const dir = path.join(TASKS, taskId);
     fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'bundle.json'), JSON.stringify(bundle));
+    fs.writeFileSync(path.join(dir, 'audit-data.json'), JSON.stringify({ problems: tree.problems, gaps: tree.gaps, kbAudit }));
     fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify({
       stat: tree.stat, kbStat: kbAudit.stat, kbCount: kbRaw.length, generatedAt: new Date().toISOString(),
       counts: { problems: tree.problems.length, gaps: tree.gaps.length, opts: opt.rows.length, skipGreet: opt.skipGreet, kb: kbRaw.length },
@@ -672,16 +674,7 @@ export async function runTask(taskId, task, io) {
     updateTask(taskId, { status: 'done', stage: 'done', progress: 100, stage_detail: `完成：待优化库 ${opt.rows.length} 条` });
     log(`任务完成：待优化库 ${opt.rows.length} 条`);
 
-    // ---- 5) 平台同步：把优化写回复制的 bot（best-effort，不阻塞任务状态）----
-    if (opt.rows.length) {
-      try {
-        const { syncTaskFromStore } = await import('./psync.mjs');
-        const r = await syncTaskFromStore(taskId, log);
-        log(`平台同步：成功 ${r.synced} / 失败 ${r.failed} / 跳过 ${r.skipped}`);
-      } catch (se) {
-        log(`平台同步：${String(se.message || se).slice(0, 80)}（可稍后在任务库重试）`);
-      }
-    }
+    // 优化只生成建议，等待用户在巡检问题清单选择并提交。
     return { ok: true, rows: opt.rows.length };
   } catch (e) {
     updateTask(taskId, { status: 'failed', error: String(e.message || e).slice(0, 500) });

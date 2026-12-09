@@ -254,6 +254,30 @@ export async function exportBotBundle(taskId, task, log) {
     if (meta[p]) fs.writeFileSync(path.join(bundleDir, `${name}.json`), JSON.stringify(meta[p]));
   }
 
+  // 交互清单需要完整知识库详情，CRM 的第一页列表不能用于判定“无问题”。
+  const kbEnv = path.join(bundleDir, `bot_${botId}`, 'dev');
+  fs.mkdirSync(kbEnv, { recursive: true });
+  try {
+    const listPath = `/bygw/decision/api/knowledgeBase/list?categoryIds=1%2C2%2C3&environment=dev&promptType=0&robotDefId=${botId}`;
+    const listed = (await cdpPlanetFetch([listPath], log))[listPath];
+    if (!good(listed) || !Array.isArray(listed.data)) throw new Error('知识库清单返回不完整');
+    const entries = [];
+    for (let i = 0; i < listed.data.length; i += 10) {
+      const urls = listed.data.slice(i, i + 10).map(k => `/bygw/decision/api/knowledgeBase/info?environment=dev&knowledgeBaseId=${k.knowledgeBaseId}&robotDefId=${botId}`);
+      const infos = await cdpPlanetFetch(urls, log);
+      for (const url of urls) {
+        if (!good(infos[url]) || !infos[url].data) throw new Error('知识点详情导出失败');
+        entries.push(infos[url].data);
+      }
+    }
+    fs.writeFileSync(path.join(kbEnv, 'kb_list.json'), JSON.stringify(entries));
+    fs.writeFileSync(path.join(kbEnv, 'knowledge_complete.json'), JSON.stringify({ complete: true, entries }));
+    log(`知识库完整快照：${entries.length} 条`);
+  } catch (e) {
+    fs.writeFileSync(path.join(kbEnv, 'knowledge_complete.json'), JSON.stringify({ complete: false, error: String(e.message || e) }));
+    log(`知识库快照未齐：${e.message}（清单将明确提示）`);
+  }
+
   // 3) 节点清单 + 双环境全量树
   const manifest = [];
   const nodeCache = {};

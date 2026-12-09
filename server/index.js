@@ -11,6 +11,7 @@ import {
 } from './store.mjs';
 import { runTask, listLibForAudit } from './pipeline.mjs';
 import { parseCallFile } from './callfile.mjs';
+import { createReviewService, registerReviewRoutes } from './optreview.mjs';
 import { createDemoTask, updateDemoTask, getDemoTask, listDemoTasks, DEMO_UPLOAD_DIR } from './demostore.mjs';
 import { runDemoTask } from './demorunner.mjs';
 
@@ -205,24 +206,17 @@ route('POST', /^\/api\/tasks\/with-upload$/, (m, body) => {
 });
 
 route('POST', /^\/api\/tasks\/([\w-]+)\/rerun$/, m => {
+  if (optimizationReview.isRunning('saas', m[1])) return bad('优化提交进行中，请完成后再重跑。');
   const t = getTask(m[1]);
   if (!t) return notFound('任务不存在');
   setTimeout(() => runTask(m[1], t, { log: x => console.log(`[task ${m[1]}]`, x) }).catch(() => { }), 50);
   return ok({ id: m[1], rerun: true });
 });
 
+const optimizationReview = createReviewService({ db, getTask, getSyTask, getOptimizations, updateSyTask });
+
 // 平台同步：把待优化库写回复制的 bot（公安saas测试账号）
-route('POST', /^\/api\/tasks\/([\w-]+)\/sync$/, m => {
-  const t = getTask(m[1]);
-  if (!t) return notFound('任务不存在');
-  if (t.status !== 'done') return bad('任务未完成，无法同步');
-  import('./psync.mjs').then(({ syncTaskFromStore }) => {
-    setTimeout(() => {
-      syncTaskFromStore(m[1], x => console.log(`[sync ${m[1]}]`, x)).catch(e => console.error(`[sync ${m[1]}]`, e.message));
-    }, 50);
-  });
-  return ok({ id: m[1], syncing: true });
-});
+route('POST', /^\/api\/tasks\/([\w-]+)\/sync$/, () => bad('请在巡检问题清单中勾选优化后，使用提交按钮写入。'));
 
 route('GET', /^\/api\/tasks\/([\w-]+)\/optimizations$/, (m, _b, q) => {
   const rows = getOptimizations(m[1], { q: q.get('q') || '', source: q.get('source') || '', limit: Math.min(2000, Number(q.get('limit') || 500)) });
@@ -820,6 +814,7 @@ route('GET', /^\/api\/sy\/tasks$/, (m, _b, q) => ok(listSyTasks({ limit: Math.mi
 
 // 失败任务重跑：清空错误/结果，从头执行（参数不变）
 route('POST', /^\/api\/sy\/tasks\/([\w-]+)\/rerun$/, m => {
+  if (optimizationReview.isRunning('sy', m[1])) return bad('优化提交进行中，请完成后再重跑。');
   const t = getSyTask(m[1]);
   if (!t) return notFound('任务不存在');
   if (t.status === 'running') return bad('任务正在执行中');
@@ -905,56 +900,9 @@ function sySyncState(t) {
   try { return JSON.parse(t.params || '{}'); } catch { return {}; }
 }
 
-route('POST', /^\/api\/sy\/tasks\/([\w-]+)\/sync$/, (m, body) => {
-  const t = getSyTask(m[1]);
-  if (!t) return notFound('任务不存在');
-  if (t.status !== 'done') return bad('任务尚未完成，无可写回的采纳改动');
-  if (String(body?.target || '') !== 'bundle') return bad('target 必须是 bundle');
-  const params = sySyncState(t);
-  if (params.bundleSource !== 'upload') return bad('该任务不是话术包上传来源（botId 模式请用「写入平台」）');
-  let out;
-  try { out = writeBundle(m[1], msg => console.log(`[sy-sync ${m[1]}]`, msg)); } catch (e) { return bad(String(e.message || e)); }
-  const okN = out.results.filter(r => r.ok).length;
-  const prev = params.syncState?.bundle;
-  // 本次 0 处（幂等空转）时保留上次成功记录，只在 history 追加
-  const rec = { at: new Date().toISOString(), ok: okN, total: out.results.length, zip: out.zip };
-  params.syncState = {
-    ...(params.syncState || {}),
-    bundle: okN > 0 || !prev ? rec : { ...prev, lastRun: rec },
-    history: [...(params.syncState?.history || []), rec].slice(-10),
-  };
-  updateSyTask(m[1], { params: JSON.stringify(params) });
-  return ok({ target: 'bundle', results: out.results, zip: out.zip, summary: { ok: okN, total: out.results.length } });
-});
+route('POST', /^\/api\/sy\/tasks\/([\w-]+)\/sync$/, () => bad('请在巡检问题清单中勾选优化后，使用提交按钮写入。'));
 
-route('POST', /^\/api\/sy\/tasks\/([\w-]+)\/sync-platform$/, (m, body) => {
-  const t = getSyTask(m[1]);
-  if (!t) return notFound('任务不存在');
-  if (t.status !== 'done') return bad('任务尚未完成，无可写回的采纳改动');
-  const params = sySyncState(t);
-  if (params.bundleSource === 'upload') return bad('该任务是话术包上传来源，请用「写回话术包」下载优化后的包');
-  if (sySyncJobs.get(m[1])?.status === 'running') return bad('平台写回进行中，请稍后');
-  const dryRun = Boolean(body?.dryRun);
-  sySyncJobs.set(m[1], { status: 'running', results: [], error: '', startedAt: new Date().toISOString() });
-  syncToPlatform(m[1], msg => console.log(`[sy-sync ${m[1]}]`, msg), { dryRun })
-    .then(out => {
-      const okN = out.results.filter(r => r.ok).length;
-      sySyncJobs.set(m[1], { status: 'done', results: out.results, summary: { ok: okN, total: out.results.length }, backupDir: out.backupDir, finishedAt: new Date().toISOString() });
-      try {
-        const p2 = sySyncState(getSyTask(m[1]));
-        const prev2 = p2.syncState?.platform;
-        const rec2 = { at: new Date().toISOString(), ok: okN, total: out.results.length };
-        p2.syncState = {
-          ...(p2.syncState || {}),
-          platform: okN > 0 || !prev2 ? rec2 : { ...prev2, lastRun: rec2 },
-          history: [...(p2.syncState?.history || []), { target: 'platform', ...rec2 }].slice(-10),
-        };
-        updateSyTask(m[1], { params: JSON.stringify(p2) });
-      } catch { }
-    })
-    .catch(e => sySyncJobs.set(m[1], { status: 'failed', error: String(e.message || e), finishedAt: new Date().toISOString() }));
-  return ok({ started: true });
-});
+route('POST', /^\/api\/sy\/tasks\/([\w-]+)\/sync-platform$/, () => bad('请在巡检问题清单中勾选优化后，使用提交按钮写入。'));
 
 route('GET', /^\/api\/sy\/tasks\/([\w-]+)\/sync-platform$/, m => {
   const j = sySyncJobs.get(m[1]);
@@ -1162,6 +1110,7 @@ for (const t of listZjTasks({ limit: 200 })) {
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
 const ok = (data, code = 200) => ({ __json: true, code, data });
 const bad = msg => ({ __json: true, code: 400, data: { error: msg } });
+registerReviewRoutes(route, optimizationReview, { ok, bad });
 const notFound = msg => ({ __json: true, code: 404, data: { error: msg } });
 
 // ---------- 静态资源 ----------

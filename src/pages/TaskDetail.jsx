@@ -1,7 +1,8 @@
 import { apiFetch } from '../platform.js'
+import OptimizationReview from '../components/OptimizationReview.jsx'
 import React, { useEffect, useState, useCallback } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { ArrowLeft, RefreshCw, Loader2, Download, Search, CloudUpload, Copy } from 'lucide-react'
+import { ArrowLeft, RefreshCw, Loader2, Download, Copy } from 'lucide-react'
 
 const STAGE_LABEL = { pending: '排队', export: '话术包导出', fetch: '通话取数', audit: '巡检', optimize: '生成待优化库', done: '完成' }
 const ACTION_META = {
@@ -12,16 +13,6 @@ const ACTION_META = {
   review: { label: '复核', cls: 'bg-info-weak text-info-strong' },
 }
 const SOURCE_META = { branch: '垒土-分支正则库', question: '垒土-问题正则库', kb: '知识库' }
-const SYNC_ROW_META = {
-  synced: { label: '已写入', cls: 'bg-success-weak text-success-strong' },
-  failed: { label: '失败', cls: 'bg-destructive-weak text-destructive-strong' },
-  skipped: { label: '跳过', cls: 'bg-secondary text-secondary-foreground' },
-}
-const SYNC_TASK_META = {
-  synced: { label: '已同步', cls: 'bg-success-weak text-success-strong' },
-  pending: { label: '待同步', cls: 'bg-warning-weak text-warning-strong' },
-  failed: { label: '同步失败', cls: 'bg-destructive-weak text-destructive-strong' },
-}
 
 export default function TaskDetail() {
   const { id } = useParams()
@@ -29,11 +20,7 @@ export default function TaskDetail() {
   const [report, setReport] = useState(null)
   const [rows, setRows] = useState([])
   const [total, setTotal] = useState(0)
-  const [q, setQ] = useState('')
-  const [source, setSource] = useState('')
-  const [syncRows, setSyncRows] = useState({})
   const [busy, setBusy] = useState(false)
-  const [syncing, setSyncing] = useState(false)
 
   const load = useCallback(async () => {
     const t = await (await apiFetch(`/api/tasks/${id}`)).json()
@@ -41,14 +28,11 @@ export default function TaskDetail() {
     if (t.status === 'done') {
       const r = await apiFetch(`/api/tasks/${id}/report`)
       if (r.ok) setReport(await r.json())
-      const o = await (await apiFetch(`/api/tasks/${id}/optimizations?q=${encodeURIComponent(q)}&source=${source}&limit=500`)).json()
+      const o = await (await apiFetch(`/api/tasks/${id}/optimizations?limit=2000`)).json()
       setRows(o.rows); setTotal(o.total)
-      const s = await (await apiFetch(`/api/tasks/${id}/sync-results`)).json()
-      const m = {}
-      for (const x of (s.rows || [])) m[x.seq] = x
-      setSyncRows(m)
+
     }
-  }, [id, q, source])
+  }, [id])
 
   useEffect(() => { load() }, [load])
   useEffect(() => {
@@ -68,11 +52,6 @@ export default function TaskDetail() {
     setReport(null); await load(); setBusy(false)
   }
 
-  const doSync = async () => {
-    setSyncing(true)
-    await apiFetch(`/api/tasks/${id}/sync`, { method: 'POST' })
-    setTimeout(() => { load(); setSyncing(false) }, 1200)
-  }
 
   const exportCsv = () => {
     const esc = s => `"${String(s ?? '').replaceAll('"', '""')}"`
@@ -118,13 +97,7 @@ export default function TaskDetail() {
               <button onClick={exportCsv} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm hover:bg-secondary">
                 <Download size={15} /> 导出 CSV
               </button>
-              {task.export_bot_id && (
-                <button onClick={doSync} disabled={syncing || task.sync_status === 'pending'}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm hover:bg-secondary disabled:opacity-50">
-                  {syncing || task.sync_status === 'pending' ? <Loader2 size={15} className="animate-spin" /> : <CloudUpload size={15} />}
-                  {task.sync_status === 'pending' ? '同步中…' : '同步到平台'}
-                </button>
-              )}
+
             </>
           )}
           <button onClick={rerun} disabled={busy || task.status === 'running'}
@@ -143,15 +116,7 @@ export default function TaskDetail() {
             <span className="mono font-medium">{task.export_bot_id}</span>
           </div>
           {task.export_bot_name && <div className="text-sm text-muted-foreground mono truncate max-w-md">{task.export_bot_name}</div>}
-          {(() => {
-            const m = SYNC_TASK_META[task.sync_status]
-            return m ? (
-              <div className="ml-auto flex items-center gap-2">
-                <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${m.cls}`}>{m.label}</span>
-                {task.sync_detail && <span className="text-xs text-muted-foreground">{task.sync_detail}</span>}
-              </div>
-            ) : null
-          })()}
+          <span className="ml-auto text-xs text-muted-foreground">写入进度见下方巡检问题清单</span>
         </div>
       )}
 
@@ -205,86 +170,8 @@ export default function TaskDetail() {
         </>
       )}
 
-      {task.status === 'done' && (
-        <div className="card overflow-hidden">
-          <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-border">
-            <div className="text-sm font-medium">待优化库 <span className="text-muted-foreground font-normal">（{total} 条）</span></div>
-            <div className="flex items-center gap-2 ml-auto">
-              <select value={source} onChange={e => setSource(e.target.value)}
-                className="rounded-lg border border-input bg-card px-2.5 py-1.5 text-sm">
-                <option value="">全部来源</option>
-                <option value="branch">垒土-分支正则库</option>
-                <option value="question">垒土-问题正则库</option>
-                <option value="kb">知识库</option>
-              </select>
-              <div className="relative">
-                <Search size={14} className="absolute left-2.5 top-2.5 text-muted-foreground" />
-                <input value={q} onChange={e => setQ(e.target.value)} placeholder="搜问句/正则/证据"
-                  className="w-56 rounded-lg border border-input bg-card pl-8 pr-3 py-1.5 text-sm" />
-              </div>
-            </div>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-secondary/50 text-muted-foreground">
-                <tr>
-                  <th className="text-left font-medium px-3 py-2.5 whitespace-nowrap">#</th>
-                  <th className="text-left font-medium px-3 py-2.5">来源</th>
-                  <th className="text-left font-medium px-3 py-2.5 min-w-[220px]">问题问句</th>
-                  <th className="text-left font-medium px-3 py-2.5">原正则</th>
-                  <th className="text-left font-medium px-3 py-2.5 min-w-[240px]">优化后正则</th>
-                  <th className="text-left font-medium px-3 py-2.5">动作</th>
-                  <th className="text-left font-medium px-3 py-2.5">句次</th>
-                  <th className="text-left font-medium px-3 py-2.5">同步</th>
-                  <th className="text-left font-medium px-3 py-2.5 min-w-[240px]">证据</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.length === 0 && <tr><td colSpan={9} className="px-4 py-8 text-center text-muted-foreground">无匹配记录</td></tr>}
-                {rows.map(r => (
-                  <tr key={r.seq} className="border-t border-border align-top hover:bg-secondary/20">
-                    <td className="px-3 py-3 mono text-muted-foreground">{r.seq}</td>
-                    <td className="px-3 py-3 whitespace-nowrap">
-                      <span className="rounded-full bg-secondary px-2 py-0.5 text-xs">{SOURCE_META[r.source] || r.source}</span>
-                      <div className="text-xs text-muted-foreground mt-1">{r.problem_type}</div>
-                    </td>
-                    <td className="px-3 py-3">
-                      <div className="max-w-[300px]">{r.question}</div>
-                      {r.branch && <div className="text-xs text-muted-foreground mt-1">分支/集合：{r.branch}</div>}
-                    </td>
-                    <td className="px-3 py-3 text-xs text-muted-foreground regex-text max-w-[220px]">{r.old_regex}</td>
-                    <td className="px-3 py-3">
-                      {r.new_regex
-                        ? <code className="mono text-accent-foreground bg-accent/60 rounded px-1.5 py-0.5 regex-text block max-w-[340px]">{r.new_regex}</code>
-                        : <span className="text-xs text-muted-foreground">—（需人工复核）</span>}
-                    </td>
-                    <td className="px-3 py-3">
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${(ACTION_META[r.action] || {}).cls || 'bg-secondary'}`}>
-                        {(ACTION_META[r.action] || {}).label || r.action}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 mono">{r.hits || '—'}</td>
-                    <td className="px-3 py-3">
-                      {(() => {
-                        const s = syncRows[r.seq]
-                        if (!s) return <span className="text-xs text-muted-foreground">—</span>
-                        const m = SYNC_ROW_META[s.status] || {}
-                        return (
-                          <div title={s.msg || ''}>
-                            <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${m.cls || 'bg-secondary'}`}>{m.label || s.status}</span>
-                            {s.status === 'failed' && s.msg && <div className="text-xs text-destructive mt-1 max-w-32 truncate">{s.msg}</div>}
-                          </div>
-                        )
-                      })()}
-                    </td>
-                    <td className="px-3 py-3 text-xs text-muted-foreground max-w-[300px]">{r.evidence}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      {task.status === 'done' && <OptimizationReview scope="saas" taskId={id} />}
+
     </div>
   )
 }

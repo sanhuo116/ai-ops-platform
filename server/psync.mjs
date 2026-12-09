@@ -20,7 +20,7 @@ async function cdpList() {
   return (await fetch(`${CDP}/json/list`)).json();
 }
 
-async function attach(pg) {
+export async function attach(pg) {
   const ws = new WebSocket(pg.webSocketDebuggerUrl);
   let seq = 0;
   const pend = new Map();
@@ -63,7 +63,7 @@ export async function workbenchReady() {
 }
 
 // ---------- 会话 ----------
-async function gongSession(log = () => { }) {
+export async function gongSession(log = () => { }) {
   const tabs = await cdpList();
   let wb = tabs.find(t => t.type === 'page' && (t.url || '').includes('sh.planet.byai.com'));
   if (!wb) throw Object.assign(new Error('Chrome 未打开百应工作台（sh.planet.byai.com），请先登录工作台'), { code: 'GONG_LOGIN_NEEDED' });
@@ -94,7 +94,7 @@ async function gongSession(log = () => { }) {
 
 // 在控制台会话里打开编辑器 iframe 抓 crm_pc_bind_token（真实登录会话才能加载编辑器）
 // 返回 token 或 null（免登/登录失效 → 编辑器打不开）
-async function captureBindToken(page, dom, botId, log = () => { }) {
+export async function captureBindToken(page, dom, botId, log = () => { }) {
   const p = await attach(page);
   let token = null;
   try {

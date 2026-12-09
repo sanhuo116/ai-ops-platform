@@ -225,7 +225,7 @@ export default function SyNew() {
             )}
 
             <div className="text-xs text-muted-foreground">
-              · 正则改动仅产出本地清单与建议，写入平台（updateTree）需另行明确授权
+              · 巡检后在问题清单逐项选择优化，点击提交统一写入；上传包可下载优化后话术包
             </div>
             <button onClick={submit} disabled={!canSubmit || submitting}
               className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
