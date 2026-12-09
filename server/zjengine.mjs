@@ -2,14 +2,11 @@
 // 输入：任务目录（calls.jsonl）+ 动态场景包 → 质检明细/汇总 JSON + 按天分组
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { skillDir, pythonBin } from './skillpaths.mjs';
+import { pythonBin, reviewSkillDir } from './skillpaths.mjs';
 
 const PY = pythonBin();
-// zhijian-all skill 位置：统一走 skillpaths 解析（env 显式 > 仓库 skills/ > ~/.codex > ~/.agents）
-const SKILL_DIR = process.env.ZHIJIAN_SKILL_DIR || skillDir('zhijian-all')
-  || path.join(process.env.HOME || '', '.agents', 'skills', 'zhijian-all');
+const SKILL_DIR = reviewSkillDir();
 
 // 场景包模板：通用 10 规则全启用；自定义规则经 rules_scene.py 注入
 const SCENARIO_JSON = cfg => JSON.stringify({
@@ -97,6 +94,7 @@ export function buildScenario(taskDir, task, params) {
 
 // 跑质检：calls.jsonl → {reports, summary, days:{day:{summary, reports}}}
 export function runZjInspect(taskDir, scenarioDir) {
+  if (!SKILL_DIR || !fs.existsSync(path.join(SKILL_DIR, 'scripts/zhijian/core.py'))) throw new Error('Agent 质检规则引擎 zhijian-all 缺失，请先部署执行器');
   const script = `
 import json, sys
 sys.path.insert(0, ${JSON.stringify(path.join(SKILL_DIR, 'scripts'))})

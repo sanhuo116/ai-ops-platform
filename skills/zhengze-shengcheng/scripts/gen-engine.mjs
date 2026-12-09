@@ -3,21 +3,11 @@
 
 
 // 凭据链：环境变量 BYAI_API_KEY → macOS 钥匙串(dsh-llm/BYAI_API_KEY)；密钥不落代码、不进日志
-import { spawnSync } from 'node:child_process';
+import { getKey } from './llm-credentials.mjs';
+export { getKey, getLlmStatus } from './llm-credentials.mjs';
 
 const BASE = process.env.BYAI_BASE_URL || 'https://model.indata.cc/v1';
 const MODEL = process.env.BYAI_MODEL || 'deepseek-v4.1-flash';
-
-let _key = null;
-export function getKey() {
-  if (_key) return _key;
-  if (process.env.BYAI_API_KEY) return (_key = process.env.BYAI_API_KEY);
-  try {
-    const r = spawnSync('security', ['find-generic-password', '-a', 'dsh-llm', '-s', 'BYAI_API_KEY', '-w'], { encoding: 'utf8' });
-    if (r.status === 0 && r.stdout.trim()) return (_key = r.stdout.trim());
-  } catch { }
-  return null;
-}
 
 // OpenAI 兼容 chat/completions；网关会做模型别名映射，按窗口配置请求 MODEL 即可
 // extra: 透传额外请求参数（如 chat_template_kwargs 关闭思考模式）；5xx/504 自动重试
@@ -493,7 +483,10 @@ export async function generateOne(q, { rounds = 4, retryHint = 1, log = () => { 
       if (g.length < 5 || n.length < 3) throw new Error(`列表条数不足（泛化${g.length}/规避${n.length}）`);
       if (degenerateList(g, q)) throw new Error('泛化列表退化（句式雷同/机械套模板）');
       lists = { ...p, general: g, negatives: n };
-    } catch (e) { srcErr = e.message; log(`第 ${attempt} 批不合格：${e.message}`); }
+    } catch (e) {
+      if (e.noRetry || /BYAI_API_KEY|ECONNREFUSED|ENOTFOUND|fetch failed/i.test(e.message || '')) throw e;
+      srcErr = e.message; log(`第 ${attempt} 批不合格：${e.message}`);
+    }
   }
 
   if (!lists) {

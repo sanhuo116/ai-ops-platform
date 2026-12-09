@@ -22,6 +22,20 @@ export function dlcSkillDir() {
   return skillDir('data-sanhuo') || skillDir('qushu-xunjian');
 }
 
+export function planetScript() {
+  return process.env.VO_AGENT_SKILL_SCRIPTS
+    ? path.join(process.env.VO_AGENT_SKILL_SCRIPTS, 'planet.py')
+    : process.env.VO_AGENT_SKILL_DIR
+      ? path.join(process.env.VO_AGENT_SKILL_DIR, 'scripts/planet.py')
+      : skillFile('voiceagent-evidence-driven-optimizer', 'scripts/planet.py')
+        || path.join(REPO_ROOT, 'skills/voiceagent-evidence-driven-optimizer/scripts/planet.py');
+}
+
+export function reviewSkillDir() {
+  const legacy = path.join(REPO_ROOT, '..', '.agents/skills/zhijian-all');
+  return process.env.ZHIJIAN_SKILL_DIR || skillDir('zhijian-all') || (fs.existsSync(legacy) ? legacy : null);
+}
+
 // 单个技能目录解析：返回存在的第一个候选
 export function skillDir(name) {
   const cands = [

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { chat, parseJSONLoose } from './llm.mjs';
+import { pythonBin } from './skillpaths.mjs';
 import { createDemoTask, updateDemoTask, getDemoTask, appendDemoLog, DEMO_DIR } from './demostore.mjs';
 
 const WB = 'https://sh.planet.byai.com';
@@ -140,7 +141,7 @@ function extractFiles(task, log) {
       if (['.txt', '.md'].includes(ext)) {
         parts.push(`【文件：${f.name}】\n${fs.readFileSync(p, 'utf8').slice(0, 40000)}`);
       } else if (['.xlsx', '.xls', '.csv'].includes(ext)) {
-        const PY = process.env.DSH_PYTHON || path.join(process.env.HOME || '', '.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/bin/python3');
+        const PY = pythonBin();
         const r = spawnSync(PY, ['-c', `
 import json,sys
 from openpyxl import load_workbook
@@ -154,7 +155,7 @@ print(json.dumps(out,ensure_ascii=False))`, p], { encoding: 'utf8', timeout: 600
         if (r.status === 0) parts.push(`【文件：${f.name}】\n${r.stdout.slice(0, 40000)}`);
         else log(`表格解析失败 ${f.name}：${(r.stderr || '').slice(0, 80)}`);
       } else if (ext === '.docx') {
-        const PY = process.env.DSH_PYTHON || path.join(process.env.HOME || '', '.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/bin/python3');
+        const PY = pythonBin();
         const r = spawnSync(PY, ['-c', `
 import json,sys
 from docx import Document
@@ -174,7 +175,7 @@ print(json.dumps(lines,ensure_ascii=False))`, p], { encoding: 'utf8', timeout: 6
         spawnSync('unzip', ['-o', p, 'content.json', '-d', tmp], { timeout: 20000 });
         const cj = path.join(tmp, 'content.json');
         if (fs.existsSync(cj)) {
-          const py = spawnSync(process.env.DSH_PYTHON || 'python3', ['-c', `
+          const py = spawnSync(pythonBin(), ['-c', `
 import json,sys
 d=json.load(open(sys.argv[1]))[0]['rootTopic']
 def walk(n,dep=0,out=None):

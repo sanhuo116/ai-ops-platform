@@ -3,11 +3,10 @@
 // 规则版（静态对话流 static_flow）bot 一律拦截并引导至「私有化话术包直优」模块。
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { planetScript, pythonBin } from './skillpaths.mjs';
 
-const SKILL_SCRIPTS = process.env.VO_AGENT_SKILL_SCRIPTS
-  || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'voiceagent-evidence-driven-optimizer', 'scripts');
-const PY = process.env.DSH_PYTHON || 'python3';
+const SKILL_SCRIPTS = path.dirname(planetScript());
+const PY = pythonBin();
 
 const GUARD_PY = `
 import sys, json

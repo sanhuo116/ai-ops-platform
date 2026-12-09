@@ -5,9 +5,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { getKey } from './llm.mjs';
+import { pythonBin, skillDir } from './skillpaths.mjs';
 import { chat, parseJSONLoose, parseJSONOuter } from './llm.mjs';
 import { getAoTask, updateAoTask, getAoRegression, updateAoRegression } from './aostore.mjs';
 import { generateAoReport, addAoReport } from './aoreports.mjs';
@@ -20,9 +20,8 @@ export const AO_UPLOAD_DIR = path.join(DATA, 'ao-uploads');
 fs.mkdirSync(AO_DIR, { recursive: true });
 fs.mkdirSync(AO_UPLOAD_DIR, { recursive: true });
 
-const SKILL = process.env.VO_AGENT_SKILL_DIR
-  || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'voiceagent-evidence-driven-optimizer');
-const PY = process.env.DSH_PYTHON || 'python3';
+const SKILL = process.env.VO_AGENT_SKILL_DIR || skillDir('voiceagent-evidence-driven-optimizer');
+const PY = pythonBin();
 
 function py(args, { cwd = SKILL, timeoutMs = 600000 } = {}) {
   const r = spawnSync(PY, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: timeoutMs });

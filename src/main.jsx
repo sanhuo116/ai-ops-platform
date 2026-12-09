@@ -29,6 +29,7 @@ import GdOrders from './pages/GdOrders.jsx'
 import DemoNew from './pages/DemoNew.jsx'
 import DemoTasks, { DemoTaskDetail } from './pages/DemoTasks.jsx'
 import { LtSubmitForm, LtTasksList } from './pages/Leitu.jsx'
+import EnvironmentHealth, { EnvironmentBadge } from './components/EnvironmentHealth.jsx'
 import './index.css'
 
 // 导航：四个一级模块（AI生产 / AI测试 / AI巡检 / AI质检），模块内挂子模块与页面
@@ -251,6 +252,7 @@ function Shell({ children }) {
             <span className="h-1.5 w-1.5 rounded-full bg-success inline-block" />
             正则库：租户 67966（公安 SaaS 测试）
           </div>
+          <EnvironmentBadge />
         </div>
       </aside>
       <div className="flex-1 flex flex-col min-w-0">
@@ -337,6 +339,7 @@ createRoot(document.getElementById('root')).render(
         <Route path="/ao/tasks/:id" element={<AoTaskDetail />} />
         <Route path="/ao/regression" element={<AoRegression />} />
         <Route path="/planet/qr" element={<PlanetQr />} />
+        <Route path="/env" element={<EnvironmentHealth />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Shell>

@@ -1,45 +1,19 @@
-// planetqr.mjs —— 星球扫码验证（飞书 SSO）平台托管
-// 流程：页面内嵌飞书 QRLogin（同 client_id cli_a6f7d833b67c5013）→ 用户飞书 App 扫码 →
-// passport 重定向回平台 /planet/qr/callback?code=xxx → 后端代理 POST /apiUser/common/feiShu/login
-// → 拿到 Set-Cookie 会话 → 写入 ~/.local/share/byai-planet-cli/session.json（planet CLI 直接可用）
-import fs from 'node:fs';
-import path from 'node:path';
-import os from 'node:os';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { checkPlanetSession, verifyPlanetCookie, PLANET_ORIGIN as ORIGIN } from './runtimehealth.mjs';
+import { savePlanetSession } from './planetsession.mjs';
 
-const ORIGIN = 'https://sh.planet.byai.com';
+import { syncPlanetWorkerCookies } from './browserworker.mjs';
+
 const CLIENT_ID = 'cli_a6f7d833b67c5013';
-const STATE_DIR = path.join(os.homedir(), '.local/share/byai-planet-cli');
-const SESSION_FILE = path.join(STATE_DIR, 'session.json');
 
 export function planetQrAuthorizeUrl(redirectUri) {
   return `https://passport.feishu.cn/suite/passport/oauth/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&state=STATE`;
 }
 
 // 探测 planet 会话是否有效（跑 planet CLI 的轻量 identity 请求）
-export function planetSessionStatus() {
-  const SKILL = process.env.VO_AGENT_SKILL_SCRIPTS
-    || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'voiceagent-evidence-driven-optimizer', 'scripts');
-  const PY = process.env.DSH_PYTHON || 'python3';
-  const probe = `
-import sys, json
-sys.path.insert(0, ${JSON.stringify(SKILL)})
-import planet
-try:
-    p = planet.Planet()
-    p.identity(2927710)
-    print(json.dumps({"valid": True}))
-except planet.PlanetError as e:
-    msg = str(e)
-    auth = msg.startswith("AUTH_REQUIRED") or "login session expired" in msg or "login required" in msg
-    print(json.dumps({"valid": False, "auth_required": auth, "detail": msg[:120]}))
-except Exception as e:
-    print(json.dumps({"valid": False, "auth_required": False, "detail": str(e)[:120]}))
-`;
-  const r = spawnSync(PY, ['-c', probe], { encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024 });
-  const line = (r.stdout || '').split('\n').map(s => s.trim()).filter(l => l.startsWith('{')).pop();
-  try { return JSON.parse(line); } catch { return { valid: false, auth_required: false, detail: '探测失败（脚本异常）' }; }
+export async function planetSessionStatus() {
+  const st = await checkPlanetSession();
+  return { valid: st.ok, auth_required: st.kind === 'auth_required', detail: st.msg };
 }
 
 // code → 星球会话 cookie → 写 session.json。返回 {ok, message?}
@@ -51,7 +25,7 @@ export async function planetQrExchange(code) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Origin': ORIGIN, 'Referer': `${ORIGIN}/login-loading`, 'User-Agent': ua },
     body: JSON.stringify({ code: String(code).slice(0, 128) }),
-    redirect: 'manual',
+    redirect: 'manual', signal: AbortSignal.timeout(10000),
   });
   const setCookies = (resp.headers.getSetCookie?.() || []).filter(Boolean);
   let body = {};
@@ -63,21 +37,95 @@ export async function planetQrExchange(code) {
     return { ok: false, message: `飞书登录失败：${msg}${hint}` };
   }
   const cookie = setCookies.map(c => c.split(';')[0]).join('; ');
-  // ② 校验 cookie 可用（userrole 有用户 id）
-  let user = null;
+  const status = await verifyPlanetCookie(cookie);
+  if (!status.ok) return { ok: false, message: status.msg };
+  savePlanetSession(cookie, status.userId, 'platform-qr');
+  return { ok: true, userId: status.userId, name: status.name };
+}
+
+// 让星球原页处理飞书 postMessage 和已登记的回调，扫码图像只随当前请求返回。
+async function launchChrome() {
+  const { chromium } = await import('playwright-core');
+  return chromium.launch({ channel: 'chrome', headless: true, timeout: 15000,
+    handleSIGTERM: false, handleSIGINT: false, handleSIGHUP: false });
+}
+
+export async function runPlanetQr(send, signal, {
+  launch = launchChrome, verify = verifyPlanetCookie, save = savePlanetSession, syncWorker = syncPlanetWorkerCookies,
+  pollMs = 1200, ttlMs = 120000,
+} = {}) {
+  let browser;
+  let previous = '';
+  const close = () => browser?.close().catch(() => {});
+  signal.addEventListener('abort', close, { once: true });
+  let failure = '无法启动扫码浏览器，请确认服务主机已安装 Chrome';
   try {
-    const v = await fetch(`${ORIGIN}/bygw/apiUser/common/user/userrole`, {
-      headers: { 'Cookie': cookie, 'User-Agent': ua, 'Referer': ORIGIN },
-      redirect: 'manual',
-    });
-    const j = await v.json().catch(() => null);
-    user = j?.result?.id ? j.result : (j?.data?.id ? j.data : null);
-  } catch { }
-  if (!user) return { ok: false, message: '会话校验未通过（cookie 未取得用户身份），请重扫' };
-  // ③ 写 planet CLI 会话（600 权限）
-  fs.mkdirSync(STATE_DIR, { recursive: true });
-  const payload = JSON.stringify({ origin: ORIGIN, cookie, saved_via: 'platform-qr', user_id: user.id, saved_at: new Date().toISOString() });
-  fs.writeFileSync(SESSION_FILE, payload, { mode: 0o600 });
-  try { fs.chmodSync(SESSION_FILE, 0o600); } catch { }
-  return { ok: true, userId: user.id, name: user.userName || user.name || '' };
+    browser = await launch();
+    if (signal.aborted) return;
+    failure = '暂时无法打开星球登录页，请重试';
+    const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+    await page.goto(ORIGIN, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    const selector = 'iframe[src^="https://passport.feishu.cn/"]';
+    const frame = page.locator(selector).first();
+    const canvas = frame.contentFrame().locator('canvas').first();
+    const start = Date.now();
+    while (!signal.aborted && Date.now() - start < ttlMs) {
+      const cookies = (await page.context().cookies(ORIGIN)).filter(c => c.path === '/');
+      const cookie = cookies.map(c => c.name + '=' + c.value).join('; ');
+      if (cookie) {
+        const status = await verify(cookie);
+        if (signal.aborted) return;
+        if (status.ok) {
+          failure = '星球登录成功，会话保存失败，请检查服务账号的目录权限';
+          save(cookie, status.userId, 'playwright-qr');
+          // CLI 会话已经提交，工作进程刷新失败不影响本次扫码结果。
+          await syncWorker(cookies).catch(() => console.error('[aiops] 星球已验证，工作浏览器登录状态同步失败'));
+          if (!signal.aborted) send({ type: 'ready' });
+          return;
+        }
+      }
+      if (await canvas.isVisible()) {
+        const image = await frame.screenshot({ timeout: 2500 }).catch(() => null);
+        const png = image?.toString('base64');
+        if (png && png !== previous && !signal.aborted) {
+          previous = png;
+          send({ type: 'qr', png });
+        }
+      }
+      if (!previous && Date.now() - start > 30000) break;
+      await delay(pollMs, undefined, { signal });
+    }
+    if (!signal.aborted) send({ type: 'error', message: previous ? '二维码已过期，请刷新二维码' : '星球未生成二维码，请重试' });
+  } catch {
+    if (!signal.aborted) send({ type: 'error', message: failure });
+  } finally {
+    signal.removeEventListener('abort', close);
+    await close();
+  }
+}
+
+let active = null;
+export async function streamPlanetQr(res) {
+  if (active) {
+    res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: '已有星球扫码窗口，请完成或关闭后重试' }));
+    return;
+  }
+  const stop = new AbortController();
+  active = stop;
+  const cancel = () => {
+    stop.abort();
+    if (active === stop) active = null;
+  };
+  res.once('close', cancel);
+  try {
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    await runPlanetQr(event => res.write(JSON.stringify(event) + '\n'), stop.signal);
+  } finally {
+    cancel();
+    res.off('close', cancel);
+    res.end();
+  }
 }
