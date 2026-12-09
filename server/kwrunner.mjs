@@ -3,19 +3,61 @@
 //         重试超过上限（默认 60 次）仍失败 → 终态 failed，带最后一次诊断与正则，可人工编辑后重跑
 import { getKwTask, updateKwTask, getKwBatch, updateKwBatch, listKwTasks } from './store.mjs';
 import { generateOne, adaptToUserLists } from './gen.mjs';
+import { getKey } from './llm.mjs';
 
 const state = { running: false };   // 全局串行：同一时刻只跑一个任务（LLM 网关并发限制）
-const MAX_ATTEMPTS = Number(process.env.KW_MAX_ATTEMPTS || 60);
+const configuredMax = Number(process.env.KW_MAX_ATTEMPTS || 60);
+export const MAX_ATTEMPTS = Number.isSafeInteger(configuredMax) && configuredMax > 0 ? configuredMax : 60;
+let tail = Promise.resolve();
+const pending = new Map();
+let sweeper = null;
 
 export function runnerBusy() { return state.running; }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const queueWait = async () => { while (state.running) await sleep(400); };
+function runSerial(id, action) {
+  if (pending.has(id)) return pending.get(id);
+  const job = tail.then(async () => {
+    state.running = true;
+    try { await action(); }
+    finally {
+      state.running = false;
+      const task = getKwTask(id);
+      if (task?.batch_id) refreshBatch(task.batch_id);
+    }
+  });
+  pending.set(id, job);
+  tail = job.catch(() => {});
+  void job.finally(() => pending.delete(id)).catch(() => {});
+  return job;
+}
+
+function preflight(task, { requireLlm = true } = {}) {
+  if (!task || ['done', 'failed'].includes(task.status)) return false;
+  const prev = task.result || {};
+  const attempts = Math.max(0, Number(prev.attempts) || 0);
+  const error = attempts >= MAX_ATTEMPTS
+    ? `已达重试上限 ${MAX_ATTEMPTS} 次，已停止：${prev.lastDiagnosis || task.error || '未收敛'}（可手动重跑）`
+    : requireLlm && !getKey() ? 'LLM 未配置（BYAI_API_KEY），已停止；配置后可手动重跑' : null;
+  if (!error) return true;
+  updateKwTask(task.id, { status: 'failed', error, result: { ...prev, attempts, passed: false, lastDiagnosis: prev.lastDiagnosis || error } });
+  return false;
+}
+
+export function resetKwTask(id, { adapt = null } = {}) {
+  const task = getKwTask(id);
+  if (!task || pending.has(id) || task.status === 'running') return false;
+  const result = { ...(task.result || {}), attempts: 0, lastDiagnosis: '', passed: false };
+  delete result.pendingAdapt;
+  if (adapt) result.pendingAdapt = adapt;
+  updateKwTask(id, { status: 'queued', error: '', result });
+  return true;
+}
 
 // 全量生成：递进重试直到收敛或达上限
 async function runForever(id) {
   const t0 = getKwTask(id);
-  if (!t0 || t0.status === 'done') return;
+  if (!preflight(t0)) return;
   const log = m => console.log(`[kw ${id}] ${m}`);
   updateKwTask(id, { status: 'running', error: '' });
   const prev = t0.result || {};
@@ -83,7 +125,7 @@ async function runForever(id) {
       lastErr = String(e.message || e);
       const cur = getKwTask(id);
       // LLM 不可用类异常（未配置/网络）：快速终态，不空转重试
-      const fatal = /LLM 未配置|BYAI_API_KEY|ECONNREFUSED|ENOTFOUND|fetch failed/i.test(lastErr);
+      const fatal = e.noRetry === true || /LLM 未配置|BYAI_API_KEY|ECONNREFUSED|ENOTFOUND|fetch failed/i.test(lastErr);
       if (fatal || attempt >= MAX_ATTEMPTS) {
         updateKwTask(id, {
           status: 'failed',
@@ -107,18 +149,18 @@ async function runForever(id) {
   }
 }
 
-// 用户编辑列表后的适配重跑：同样无限重试，每轮加大修复轮数上限（6→10→14…）
+// 用户编辑列表后的适配重跑：跨排队轮次累计尝试次数，修复轮数有上限。
 async function adaptForever(id, general, negatives, prevRegex) {
   const t0 = getKwTask(id);
-  if (!t0) return;
+  if (!preflight(t0, { requireLlm: false })) return;
   const log = m => console.log(`[kw adapt ${id}] ${m}`);
   updateKwTask(id, { status: 'running', error: '' });
   const prev = t0.result || {};
-  let attempt = 0;
-  let lastErr = '';
+  let attempt = Math.max(0, Number(prev.attempts) || 0);
+  let lastErr = prev.lastDiagnosis || '';
   while (true) {
     attempt++;
-    const rounds = 6 + 4 * (attempt - 1);
+    const rounds = Math.min(30, 6 + 4 * (attempt - 1));
     if (attempt > 1) {
       log(`第 ${attempt} 次适配（修复轮上限 ${rounds}，上次：${lastErr.slice(0, 50)}）`);
       await sleep(3000);
@@ -171,12 +213,12 @@ async function adaptForever(id, general, negatives, prevRegex) {
       }
     } catch (e) {
       lastErr = String(e.message || e);
-      const fatal = /LLM 未配置|BYAI_API_KEY|ECONNREFUSED|ENOTFOUND|fetch failed/i.test(lastErr);
+      const fatal = e.noRetry === true || /LLM 未配置|BYAI_API_KEY|ECONNREFUSED|ENOTFOUND|fetch failed/i.test(lastErr);
       if (fatal || attempt >= MAX_ATTEMPTS) {
         updateKwTask(id, {
           status: 'failed',
           error: fatal ? `不可恢复错误，已停止：${lastErr}` : `适配重试 ${attempt} 次仍未收敛，已停止：${lastErr}`,
-          result: { ...prev, attempts: attempt, passed: false, lastDiagnosis: lastErr },
+          result: { ...(getKwTask(id)?.result || prev), attempts: attempt, passed: false, lastDiagnosis: lastErr, pendingAdapt: { general, negatives, prevRegex } },
         });
         log(`适配终态 failed：${lastErr.slice(0, 80)}`);
         return;
@@ -184,7 +226,7 @@ async function adaptForever(id, general, negatives, prevRegex) {
       updateKwTask(id, {
         status: 'running',
         error: `第 ${attempt} 次适配异常，自动重试：${lastErr}`,
-        result: { ...prev, attempts: attempt },
+        result: { ...(getKwTask(id)?.result || prev), attempts: attempt, lastDiagnosis: lastErr, pendingAdapt: { general, negatives, prevRegex } },
       });
       log(`适配异常，继续重试：${lastErr}`);
     }
@@ -192,32 +234,20 @@ async function adaptForever(id, general, negatives, prevRegex) {
 }
 
 export async function enqueue(id) {
-  await queueWait();
-  state.running = true;
-  try {
-    await runForever(id);
-  } finally {
-    state.running = false;
-  }
-  const t = getKwTask(id);
-  if (t && t.batch_id) refreshBatch(t.batch_id);
+  return runSerial(id, () => runForever(id));
 }
 
 // 编辑后重跑（用户列表适配）：走同一串行队列
 export async function enqueueAdapt(id, general, negatives, prevRegex) {
-  await queueWait();
-  state.running = true;
-  try {
-    await adaptForever(id, general, negatives, prevRegex);
-  } finally {
-    state.running = false;
-  }
-  const t = getKwTask(id);
-  if (t && t.batch_id) refreshBatch(t.batch_id);
+  return runSerial(id, () => adaptForever(id, general, negatives, prevRegex));
 }
 
 // 启动恢复：queued 全部重新入队（failed 是终态不复活，后台异步）；返回入队数
 export function resumeAll() {
+  // 只恢复进程中断留下的 running；failed 始终保留为终态。
+  for (const task of listKwTasks({ limit: 5000 }).filter(t => t.status === 'running')) {
+    if (!pending.has(task.id)) updateKwTask(task.id, { status: 'queued' });
+  }
   const rows = listKwTasks({ limit: 5000 }).filter(x => x.status === 'queued');
   if (!rows.length) { startSweeper(); return 0; }
   setTimeout(async () => {
@@ -241,7 +271,8 @@ async function enqueueOrAdapt(row) {
 
 // 周期扫描器（60s）：兜底复活 queued 卡住、服务重启丢失的 running（failed 是终态，不再复活）
 function startSweeper() {
-  setInterval(async () => {
+  if (sweeper) return;
+  sweeper = setInterval(async () => {
     try {
       if (state.running) return;
       const rows = listKwTasks({ limit: 5000 }).filter(x => x.status === 'queued' || x.status === 'running');
@@ -252,17 +283,20 @@ function startSweeper() {
       }
     } catch (e) { console.error('[kw sweeper]', e); }
   }, 60000);
+  sweeper.unref();
 }
 
-// 兼容保留：手动重试 failed/queued 任务（用户点「重跑」时用；自动扫描不碰 failed）
+// 只重试用户明确选中的批次失败项；先统一重置预算再依次执行。
 export async function retryBatchFailed(batchId) {
-  const rows = listKwTasks({ batchId }).filter(x => x.status !== 'done' && x.status !== 'running');
+  const rows = listKwTasks({ batchId }).filter(x => x.status === 'failed');
+  const queued = [];
   for (const row of rows) {
-    // 手动重试时清零计数，给一次全新的机会
-    updateKwTask(row.id, { result: { ...((row.result || {}), { attempts: 0 }) } });
-    await enqueueOrAdapt(row);
+    const adapt = row.result?.pendingAdapt || null;
+    if (resetKwTask(row.id, { adapt })) queued.push(getKwTask(row.id));
   }
-  return rows.length;
+  refreshBatch(batchId);
+  for (const row of queued) await enqueueOrAdapt(row);
+  return queued.length;
 }
 
 function refreshBatch(batchId) {

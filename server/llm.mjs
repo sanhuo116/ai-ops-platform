@@ -1,20 +1,10 @@
 // llm.mjs —— LLM 适配层：调用窗口同款大模型（provider: byai / model: deepseek-v4.1-flash）
 // 凭据链：环境变量 BYAI_API_KEY → macOS 钥匙串(dsh-llm/BYAI_API_KEY)；密钥不落代码、不进日志
-import { spawnSync } from 'node:child_process';
+import { getKey } from '../skills/zhengze-shengcheng/scripts/llm-credentials.mjs';
+export { getKey, getLlmStatus } from '../skills/zhengze-shengcheng/scripts/llm-credentials.mjs';
 
 const BASE = process.env.BYAI_BASE_URL || 'https://model.indata.cc/v1';
 const MODEL = process.env.BYAI_MODEL || 'deepseek-v4.1-flash';
-
-let _key = null;
-export function getKey() {
-  if (_key) return _key;
-  if (process.env.BYAI_API_KEY) return (_key = process.env.BYAI_API_KEY);
-  try {
-    const r = spawnSync('security', ['find-generic-password', '-a', 'dsh-llm', '-s', 'BYAI_API_KEY', '-w'], { encoding: 'utf8' });
-    if (r.status === 0 && r.stdout.trim()) return (_key = r.stdout.trim());
-  } catch { }
-  return null;
-}
 
 // OpenAI 兼容 chat/completions；网关会做模型别名映射，按窗口配置请求 MODEL 即可
 // extra: 透传额外请求参数（如 chat_template_kwargs 关闭思考模式）；5xx/504 自动重试

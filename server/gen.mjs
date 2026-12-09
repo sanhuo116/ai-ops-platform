@@ -382,7 +382,10 @@ export async function generateOne(q, { rounds = 4, retryHint = 1, log = () => { 
       if (g.length < 5 || n.length < 3) throw new Error(`列表条数不足（泛化${g.length}/规避${n.length}）`);
       if (degenerateList(g, q)) throw new Error('泛化列表退化（句式雷同/机械套模板）');
       lists = { ...p, general: g, negatives: n };
-    } catch (e) { srcErr = e.message; log(`第 ${attempt} 批不合格：${e.message}`); }
+    } catch (e) {
+      if (e.noRetry || /BYAI_API_KEY|ECONNREFUSED|ENOTFOUND|fetch failed/i.test(e.message || '')) throw e;
+      srcErr = e.message; log(`第 ${attempt} 批不合格：${e.message}`);
+    }
   }
 
   if (!lists) {

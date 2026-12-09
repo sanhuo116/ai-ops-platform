@@ -29,12 +29,7 @@ const seeded = loadSeedLib();
 if (seeded.missing) console.warn('[seed] 缺少 data/seed/regexlib.json，正则库尚未初始化');
 else console.log('[seed] 正则库:', seeded.skipped ? `已存在（跳过）` : `已导入 分支${seeded.branches}+问题${seeded.questions}`);
 
-// 启动恢复：存量 failed 全部复活为 queued（失败绝不终态），再统一入队
-try {
-  
-  const n = db.prepare("UPDATE kw_tasks SET status='queued' WHERE status!='done'").run().changes;
-  if (n) console.log(`[kw] 启动复活：${n} 个非完成任务（含崩溃残留 running）已转为 queued 重跑`);
-} catch (e) { console.error('[kw revive]', e.message); }
+// 仅恢复崩溃残留任务，failed 保持终态，由用户手动重跑。
 const resumed = resumeAll();
 if (resumed) console.log(`[kw] 启动恢复：${resumed} 个未完成任务已重新入队`);
 
@@ -318,7 +313,7 @@ route('GET', /^\/api\/audit-libs$/, () => ok(listLibForAudit().map(r => ({ name:
 
 // ---------- 关键词生成（单句 + 批量） ----------
 import { createKwTask, updateKwTask, getKwTask, listKwTasks, deleteKwTask, createKwBatch, getKwBatch, updateKwBatch, listKwBatches } from './store.mjs';
-import { enqueue, runnerBusy, retryBatchFailed, enqueueAdapt, resumeAll } from './kwrunner.mjs';
+import { enqueue, runnerBusy, retryBatchFailed, enqueueAdapt, resumeAll, resetKwTask } from './kwrunner.mjs';
 import { exportBatchXlsx } from './kwexport.mjs';
 import { verifyRegex, generateOne } from './gen.mjs';
 import { parseQuestions } from './qfile.mjs';
@@ -366,8 +361,10 @@ route('POST', /^\/api\/kw\/tasks\/([\w-]+)\/rerun$/, (m, body) => {
   const negatives = Array.isArray(body.negatives) ? body.negatives.map(s => String(s).trim()).filter(Boolean) : null;
   if (general && !general.length) return bad('泛化句列表不能为空');
   if (negatives && !negatives.length) return bad('规避案例列表不能为空');
-  // 全部走串行队列的无限重试闭环（失败绝不终态，直到验证全过才置 done）
+  // 手动重跑创建新的尝试预算；自动扫描不得重置计数。
   const prevRegex = String(body.regex ?? (t.result || {}).regex ?? '');
+  const adapt = general && negatives ? { general, negatives, prevRegex } : null;
+  if (!resetKwTask(m[1], { adapt })) return bad('任务正在执行或已排队，请稍后再试');
   if (general && negatives) {
     setTimeout(() => { enqueueAdapt(m[1], general, negatives, prevRegex).catch(e => console.error('[kw adapt]', e)); }, 30);
   } else {
@@ -458,8 +455,8 @@ route('GET', /^\/api\/kw\/batches\/([\w-]+)\/export$/, (m, _b, _q, _req, _header
 // ============ 星球会话（扫码验证页：检查/自愈） ============
 import { ensurePlanetSession, planetSessionAlive, PLANET_STATE } from './planetsession.mjs';
 
-route('GET', /^\/api\/planet\/session$/, () => {
-  const st = planetSessionAlive();
+route('GET', /^\/api\/planet\/session$/, async () => {
+  const st = await planetSessionAlive();
   return ok({ ...st, stateFile: PLANET_STATE, hasStateFile: fs.existsSync(PLANET_STATE) });
 });
 
@@ -1412,7 +1409,7 @@ route('GET', /^\/api\/planet\/qr\/start$/, (m, _b, _q, req) => {
 });
 
 // 会话状态探测（供页面轮询：valid=false 且 auth_required=true 时展示二维码）
-route('GET', /^\/api\/planet\/qr\/status$/, () => ok(planetSessionStatus()));
+route('GET', /^\/api\/planet\/qr\/status$/, async () => ok(await planetSessionStatus()));
 
 // 手动兑换（兜底：回调白名单拦截时，粘贴星球登录页回调链接的 code）
 route('GET', /^\/api\/planet\/qr\/exchange$/, async (m, _b, q) => ok(await planetQrExchange(q.get('code') || '')));

@@ -30,6 +30,7 @@ export default function PlanetQr() {
   // 会话状态探测 + 轮询（扫码成功后 status.valid 变 true 即完成）
   useEffect(() => {
     let stop = false
+    let timer
     const poll = async () => {
       try {
         const r = await apiFetch('/api/planet/qr/status')
@@ -42,10 +43,10 @@ export default function PlanetQr() {
       return false
     }
     poll().then(done => {
-      if (done) return
-      const t = setInterval(async () => { if (await poll()) clearInterval(t) }, 3000)
+      if (done || stop) return
+      timer = setInterval(async () => { if (await poll()) clearInterval(timer) }, 3000)
     })
-    return () => { stop = true }
+    return () => { stop = true; clearInterval(timer) }
   }, [])
 
   // 渲染飞书二维码（与星球登录页同款 SDK/参数）

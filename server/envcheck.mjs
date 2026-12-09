@@ -9,7 +9,9 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { skillDir, pythonBin, REPO } from './skillpaths.mjs';
+import { skillDir, pythonBin, reviewSkillDir, REPO } from './skillpaths.mjs';
+import { getLlmStatus } from './llm.mjs';
+import { checkPlanetSession, checkCdp, moduleReadiness } from './runtimehealth.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -21,13 +23,16 @@ export const REQUIRED_SKILLS = [
   { name: 'chatbot-xjbg', role: '文本项目巡检报告', need: ['scripts/generate_text_project_report.py'] },
   { name: 'leitu-branch-question', role: '垒土分支/问题库/发布', need: ['scripts/branch.mjs', 'scripts/question.mjs'] },
   { name: 'zhengze-shengcheng', role: '正则自动生成引擎', need: ['scripts/gen-engine.mjs'] },
-  { name: 'voiceagent-evidence-driven-optimizer', role: '星球会话/接口公共依赖（planet.py）', need: ['scripts/planet.py'] },
+  { name: 'voiceagent-evidence-driven-optimizer', role: '星球会话与 Agent 回归执行器', need: ['scripts/planet.py', 'scripts/regression.py'] },
+];
+export const EXTRA_SKILLS = [
+  { name: 'zhijian-all', role: 'Agent 质检规则引擎', need: ['scripts/zhijian/core.py', 'scripts/zhijian/transcript.py', 'scripts/zhijian/facts.py', 'scripts/zhijian/grounding.py'] },
 ];
 
 // 单个技能完整性：目录存在 + 关键脚本齐全
-export function checkSkills() {
-  return REQUIRED_SKILLS.map(sk => {
-    const dir = skillDir(sk.name);
+export function checkSkills(definitions = REQUIRED_SKILLS) {
+  return definitions.map(sk => {
+    const dir = sk.name === 'zhijian-all' ? reviewSkillDir() : skillDir(sk.name);
     const missing = dir ? sk.need.filter(f => !fs.existsSync(path.join(dir, f))) : sk.need;
     return {
       name: sk.name, role: sk.role, ok: !!dir && missing.length === 0,
@@ -99,32 +104,40 @@ print(json.dumps({"ok": not missing, "missingModules": missing}))
   catch { return { ok: false, executable: pythonBin(), detail: 'Python 环境不可用或依赖检查失败' }; }
 }
 
-// 星球登录态（CDP 页签）
+// 星球 API 会话独立于 CDP；检查不触发登录/自愈。
 export async function checkPlanet() {
-  try {
-    const { cdpPlanetStatus } = await import('./syauth.mjs');
-    const st = await cdpPlanetStatus();
-    return { ok: st.ok, kind: st.kind, msg: st.msg };
-  } catch (e) { return { ok: false, detail: String(e.message || e).slice(0, 80) }; }
+  return checkPlanetSession();
 }
 
 // 全量自检
 export async function envCheck() {
   const skills = checkSkills();
-  const [seed, planet] = await Promise.all([checkSeed(), checkPlanet()]);
+  const extraSkills = checkSkills(EXTRA_SKILLS);
+  const [seed, planet, cdp] = await Promise.all([checkSeed(), checkPlanet(), checkCdp()]);
   const dlc = checkDlcCredentials();
   const python = checkPython();
+  const llm = getLlmStatus();
+  const skillsOk = skills.every(s => s.ok);
+  const coreReady = skillsOk && seed.ok && python.ok;
+  const reviewEngine = { ok: extraSkills.every(s => s.ok) };
   return {
+    checkedAt: new Date().toISOString(),
     skills,
+    extraSkills,
     seed,
     dlc,
     planet,
     python,
+    llm,
+    cdp,
+    modules: moduleReadiness({ skillsOk, python, dlc, llm, planet, cdp, reviewEngine }),
     db: { platform: fs.existsSync(path.join(__dirname, '..', 'data', 'platform.db')) },
     summary: {
       skillsOk: skills.filter(s => s.ok).length, skillsTotal: skills.length,
       seedOk: seed.ok, dlcOk: dlc.ok, planetOk: planet.ok, pythonOk: python.ok,
-      ready: skills.every(s => s.ok) && seed.ok && python.ok,
+      llmOk: llm.ok, cdpOk: cdp.ok, coreReady,
+      reviewEngineOk: reviewEngine.ok,
+      ready: coreReady && reviewEngine.ok && dlc.ok && llm.ok && planet.ok && cdp.ok,
     },
   };
 }

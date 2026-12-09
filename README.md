@@ -271,3 +271,11 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/cc.indata.spagent
 DLC 的 `DescribeUserInfo(DataAuth)` 清单可能与实际执行权限不一致。2026-12-08 已对三张巡检明细表执行单日 `LIMIT 1` 只读探测并确认成功，表名固定在 `skills/qushu-xunjian/references/config.json` 的 `query.explicit_read_tables`。该配置仅补充项目的本地查询范围；腾讯云仍校验实际权限，已知列权限限制与只读 SQL 检查保留，清单中的相近表名不作为替代数据源。回归检查：`data/runtime/venv/bin/python -B tests/test_dlc_scope.py`。
 
 首次部署可以空库启动。SaaS 规则巡检依赖原环境导出的 `data/seed/regexlib.json`，补齐后重启即可导入。巡检报告、Agent 质检及 DLC 取数另需相应执行器和业务凭据。
+
+### 批量跑测后的环境健康与重试策略
+
+访问 `/aiops/env` 可查看运行依赖和按模块划分的缺口。`summary.coreReady` 只代表基础技能/种子/Python 齐全；`summary.ready` 还要求 LLM 凭据、DLC、星球会话、CDP 和 Agent 质检引擎就绪。LLM 只检查是否配置，不以此宣称模型服务可用；星球会话通过账号接口独立校验，不依赖固定 bot 或 Chrome 页签。当前会话格式未提供可信到期时间，页面不估算剩余天数。
+
+管理员可在本机终端运行 `python3 deploy/configure-llm.py` 录入 LLM 密钥（隐藏输入，写入系统钥匙串，service=`dsh-llm`、account=`BYAI_API_KEY`）；环境变量优先，兼容历史反置的钥匙串条目。录入后刷新环境健康页并手动重跑失败任务。Agent 质检还需要 `zhijian-all` 的 `scripts/zhijian/` 执行器，可部署到项目 `skills/` 或用 `ZHIJIAN_SKILL_DIR` 指定目录。
+
+关键词任务默认最多尝试 60 次，`KW_MAX_ATTEMPTS` 必须为正整数。自动重试和重启都保留累计次数，failed 不自动复活；用户手动重跑才重置预算。缺失 LLM 凭据或不可恢复的认证/网络错误直接终止，保留最后诊断。手工给定列表的纯本地适配不要求模型密钥。完整复核与未满足的外部条件见 [批量跑测复核记录](docs/2026-12-09-batch-review.md)。回归运行 `node --test tests/*.test.mjs`。

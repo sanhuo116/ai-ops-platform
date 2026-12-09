@@ -5,8 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { checkPlanetSession } from './runtimehealth.mjs';
 
 const ORIGIN = 'https://sh.planet.byai.com';
 const CLIENT_ID = 'cli_a6f7d833b67c5013';
@@ -18,28 +17,9 @@ export function planetQrAuthorizeUrl(redirectUri) {
 }
 
 // 探测 planet 会话是否有效（跑 planet CLI 的轻量 identity 请求）
-export function planetSessionStatus() {
-  const SKILL = process.env.VO_AGENT_SKILL_SCRIPTS
-    || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'voiceagent-evidence-driven-optimizer', 'scripts');
-  const PY = process.env.DSH_PYTHON || 'python3';
-  const probe = `
-import sys, json
-sys.path.insert(0, ${JSON.stringify(SKILL)})
-import planet
-try:
-    p = planet.Planet()
-    p.identity(2927710)
-    print(json.dumps({"valid": True}))
-except planet.PlanetError as e:
-    msg = str(e)
-    auth = msg.startswith("AUTH_REQUIRED") or "login session expired" in msg or "login required" in msg
-    print(json.dumps({"valid": False, "auth_required": auth, "detail": msg[:120]}))
-except Exception as e:
-    print(json.dumps({"valid": False, "auth_required": False, "detail": str(e)[:120]}))
-`;
-  const r = spawnSync(PY, ['-c', probe], { encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024 });
-  const line = (r.stdout || '').split('\n').map(s => s.trim()).filter(l => l.startsWith('{')).pop();
-  try { return JSON.parse(line); } catch { return { valid: false, auth_required: false, detail: '探测失败（脚本异常）' }; }
+export async function planetSessionStatus() {
+  const st = await checkPlanetSession();
+  return { valid: st.ok, auth_required: st.kind === 'auth_required', detail: st.msg };
 }
 
 // code → 星球会话 cookie → 写 session.json。返回 {ok, message?}
