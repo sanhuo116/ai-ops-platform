@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { pythonBin } from './skillpaths.mjs';
 import { chat, parseJSONOuter } from './llm.mjs';
-import { GD_OPERATIONS } from '../src/gdOperationSpec.js';
+import { GD_OPERATIONS, inheritPlan } from '../src/gdOperationSpec.js';
 export { GD_OPERATIONS };
 export const parseArray = (v) => { if(Array.isArray(v))return v;try { const a=JSON.parse(v||'[]');return Array.isArray(a)?a:[]; }catch{return [];} };
 export const fileIndexes = v => Array.isArray(v) ? v.map(Number) : String(v??'').split(',').filter(x=>x.trim()!=='').map(Number);
@@ -70,7 +70,7 @@ export function normalizePlan(raw,order,materials=[]) {
   const input=(Array.isArray(raw?.operations)?raw.operations:[]).filter(x=>GD_OPERATIONS[x.kind]);const idMap=new Map(input.map((o,i)=>[o.id||`op${i+1}`,`op${i+1}`]));
   const ops=input.map((o,i)=>({id:`op${i+1}`,kind:o.kind,selected:o.selected===true,reason:String(o.reason||''),dependsOn:(Array.isArray(o.dependsOn)?o.dependsOn:[]).map(id=>idMap.get(id)||id),params:normalizeParams(o.kind,o.params)}));
   for(const op of ops){const match=String(op.params.botId||'').match(/^@([\w-]+)\.botId$/);if(match&&idMap.has(match[1]))op.params.botId=`@${idMap.get(match[1])}.botId`;}
-  return {summary:String(raw?.summary||'请核对需求并选择操作'),operations:ops,materials:materials.map(({text,kb,...rest})=>rest),analysisError:'',gaps:[]};
+  return inheritPlan({summary:String(raw?.summary||'请核对需求并选择操作'),operations:ops,materials:materials.map(({text,kb,...rest})=>rest),analysisError:'',gaps:[]},order);
 }
 export async function analyzeOrder(order) {
   const materials=await extractMaterials(order);

@@ -19,3 +19,61 @@ export const GD_OPERATIONS = {
   lt: { label: '垒土创建', module: '垒土创建', fields: [f('kind', '类型', 'select', ['branch','question']), f('name', '分支或知识库名称'), f('sceneId', '目标场景ID', 'number'), f('question', '用户问句'), f('regex', '正则'), f('remark', '说明', 'textarea')] },
 }
 export const GD_STATUS_LABELS = { analyzing:'需求分析中', needs_info:'待补充材料', awaiting_scope:'待提交人确认', dispatching:'派发中', processing:'执行中', task_failed:'部分任务失败', awaiting_receiver:'待接收人确认', awaiting_acceptance:'待提交人验收', rework:'待返工', done:'完成', cancelled:'已取消', submitted:'已提交', received:'已接收', rejected:'已驳回' }
+
+const empty = value => value === undefined || value === null || String(value).trim() === ''
+export function orderPeriodDates(period) {
+  const parts = String(period || '').match(/\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?/g) || []
+  const dates = parts.map(part => {
+    const [year, month, day] = part.match(/\d+/g).map(Number)
+    const date = new Date(Date.UTC(year, month - 1, day))
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date.toISOString().slice(0, 10) : ''
+  })
+  return dates.length === 2 && dates.every(Boolean) && dates[0] <= dates[1] ? dates : []
+}
+export function operationDefaults(kind, order = {}) {
+  const spec = GD_OPERATIONS[kind]
+  if (!spec) return {}
+  const text = [order.requirements, order.remarks].filter(v => !empty(v)).join('\n备注：')
+  const [periodStart, periodEnd] = orderPeriodDates(order.period)
+  const candidate = { tenantId: order.tenant_id, botId: order.bot_id,
+    tenantName: order.tenant_name || order.tenant_id, periodStart, periodEnd,
+    needNote: text, brief: text, requirementBrief: text, remarks: text }
+  const near = text.match(/(?:最近|近)\s*(\d+)\s*天/)
+  if (near && +near[1] >= 1 && +near[1] <= 366) candidate.days = +near[1]
+  const inbound = /呼入/.test(text), outbound = /外呼/.test(text)
+  if (inbound !== outbound) candidate.table = inbound ? 'inbound' : 'outbound'
+  if (/未外呼|尚未外呼/.test(text)) candidate.mode = 'draft'
+  else if (/已外呼|已经外呼/.test(text)) candidate.mode = 'called'
+  if (kind === 'xj') {
+    if (order.media === '语音' && order.version === 'saas') candidate.templateId = 'saas-general'
+    else if (order.media === '文本') candidate.templateId = 'text-project'
+    if (periodStart?.endsWith('-01') && periodEnd === new Date(Date.UTC(+periodStart.slice(0,4), +periodStart.slice(5,7), 0)).toISOString().slice(0,10)) candidate.periodYm = periodStart.slice(0,7).replace('-', '')
+  }
+  const attachments = Array.isArray(order.attachments) ? order.attachments : []
+  const uniqueFile = re => { const matches = attachments.flatMap((a,i) => re.test(a.name || '') ? [i] : []); return matches.length === 1 ? matches[0] : undefined }
+  candidate.callFile = uniqueFile(/(?:通话|录音|calls?).*\.(?:csv|xlsx?|jsonl|zip)$/i)
+  candidate.kbFile = uniqueFile(/(?:知识库|knowledge|kb).*\.(?:csv|xlsx?)$/i)
+  candidate.bundleFile = uniqueFile(/(?:话术|bundle).*\.zip$/i)
+  if (!empty(candidate.callFile)) candidate.callSource = 'upload'
+  else if (candidate.days) candidate.callSource = 'fetch'
+  if (['prompt','ao'].includes(kind)) {
+    const files = attachments.flatMap((a,i) => /\.(?:txt|md|json|csv|xlsx?|docx|pdf)$/i.test(a.name || '') ? [i] : [])
+    if (files.length) candidate.materialFiles = files.join(',')
+  }
+  return Object.fromEntries(spec.fields.filter(f => !empty(candidate[f.key])).map(f => [f.key, candidate[f.key]]))
+}
+// 只补齐缺失项；基础信息变更时，仅同步仍与旧基础信息一致的字段，保留单项覆盖及上游bot引用。
+export function inheritOperation(op, order, previousOrder) {
+  const params = { ...(op.params || {}) }, defaults = operationDefaults(op.kind, order)
+  const previous = previousOrder ? operationDefaults(op.kind, previousOrder) : {}
+  for (const key of new Set([...Object.keys(defaults), ...Object.keys(previous)])) {
+    if (!empty(previous[key]) && String(params[key]) === String(previous[key])) {
+      if (empty(defaults[key])) delete params[key]
+      else params[key] = defaults[key]
+    } else if (empty(params[key]) && !empty(defaults[key])) params[key] = defaults[key]
+  }
+  return { ...op, params }
+}
+export function inheritPlan(plan, order, previousOrder) {
+  return { ...plan, operations: (plan.operations || []).map(op => inheritOperation(op, order, previousOrder)) }
+}

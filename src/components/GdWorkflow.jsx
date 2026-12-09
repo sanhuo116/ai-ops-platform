@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { apiFetch, appPath } from '../platform.js'
-import { GD_OPERATIONS, GD_STATUS_LABELS } from '../gdOperationSpec.js'
+import { GD_OPERATIONS, GD_STATUS_LABELS, inheritOperation, inheritPlan } from '../gdOperationSpec.js'
 const inputClass='w-full rounded-lg border border-border bg-background px-3 py-2 text-sm disabled:opacity-70'
 const buttonClass='rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50'
 const primaryClass='rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50'
@@ -30,8 +30,9 @@ function OperationField({f,op,order,disabled,change,operations}){
 }
 export default function GdWorkflow({order,onChange,user}){
  const w=order.workflow, fingerprint=JSON.stringify(w.plan)
- const [draft,setDraft]=useState(w.plan),[base,setBase]=useState({}),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[addKind,setAddKind]=useState(''),[detail,setDetail]=useState(''),[identity,setIdentity]=useState('')
- useEffect(()=>{setDraft(w.plan);setBase(Object.fromEntries(['receiver','due_date','requirements','remarks','tenant_name','tenant_id','bot_id','period'].map(k=>[k,order[k]||''])));setDirty(false)},[fingerprint,w.revision])
+ const hydrate=plan=>w.confirmed_revision?plan:inheritPlan(plan,order)
+ const [draft,setDraft]=useState(()=>hydrate(w.plan)),[base,setBase]=useState({}),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[addKind,setAddKind]=useState(''),[detail,setDetail]=useState(''),[identity,setIdentity]=useState('')
+ useEffect(()=>{setDraft(hydrate(w.plan));setBase(Object.fromEntries(['receiver','due_date','requirements','remarks','tenant_name','tenant_id','bot_id','period'].map(k=>[k,order[k]||''])));setDirty(false)},[fingerprint,w.revision])
  const owner=user?.id&&w.submitter_id===`account:${user.id}`,receiver=user?.name===order.receiver
  const editable=owner&&['needs_info','awaiting_scope'].includes(order.status)
  const update=plan=>{setDraft(plan);setDirty(true)}
@@ -41,7 +42,8 @@ export default function GdWorkflow({order,onChange,user}){
   try{const r=await apiFetch(`/api/gd/orders/${order.id}/${suffix}`,{method,headers:body instanceof FormData?{}:{'Content-Type':'application/json'},body:body instanceof FormData?body:JSON.stringify(body||{})});const d=await r.json();if(!r.ok)throw Error(d.error||'操作失败');onChange(d);return d}catch(e){setMessage(e.message)}finally{setBusy(false)}
  }
  const save=()=>request('plan',{revision:w.revision,plan:draft,order:base},'PUT')
- const add=()=>{if(!addKind)return;update({...draft,operations:[...draft.operations,{id:`op${Date.now()}`,kind:addKind,selected:false,reason:'提交人补充操作',dependsOn:[],params:{}}]});setAddKind('')}
+ const add=()=>{if(!addKind)return;update({...draft,operations:[...draft.operations,inheritOperation({id:`op${Date.now()}`,kind:addKind,selected:false,reason:'提交人补充操作',dependsOn:[],params:{}},{...order,...base})]});setAddKind('')}
+ const changeBase=(key,value)=>{const before={...order,...base},next={...before,[key]:value};setBase({...base,[key]:value});setDraft(inheritPlan(draft,next,before));setDirty(true)}
  const blocked=busy||dirty
  return <div className="space-y-5">
   <div className="rounded-xl border border-primary/20 bg-primary/5 p-4 text-sm space-y-2">
@@ -51,10 +53,11 @@ export default function GdWorkflow({order,onChange,user}){
   </div>
   <section className="card p-4 space-y-3">
    <h3 className="font-semibold">需求理解</h3>
+   {editable&&<p className="text-xs text-muted-foreground">已录入的租户、bot、周期、需求和可识别材料会带入操作清单；各操作可单独调整。</p>}
    {editable?<textarea aria-label="需求理解" className={inputClass} rows={3} value={draft.summary} onChange={e=>update({...draft,summary:e.target.value})}/>:<p className="whitespace-pre-wrap text-sm">{draft.summary}</p>}
    {draft.analysisError&&<p className="text-sm text-destructive">{draft.analysisError}</p>}
    {draft.materials?.map(a=><div key={a.index} className="text-xs"><span>附件 {a.index}：{a.name}</span>{a.error&&<span className="block text-warning-strong">{a.error}</span>}</div>)}
-   {editable&&<div className="grid sm:grid-cols-2 gap-3">{[['receiver','接收人'],['due_date','期望交付日期'],['tenant_name','租户名称'],['tenant_id','租户ID'],['bot_id','botID'],['period','需求周期'],['requirements','需求与交付要求'],['remarks','备注']].map(([k,label])=><label key={k} className="text-sm space-y-1 block"><span>{label}</span>{k==='receiver'?<select className={inputClass} value={base[k]||''} onChange={e=>{setBase({...base,[k]:e.target.value});setDirty(true)}}><option value="">请选择</option><option>三火</option><option>吉米</option></select>:<input className={inputClass} type={k==='due_date'?'date':'text'} value={base[k]||''} onChange={e=>{setBase({...base,[k]:e.target.value});setDirty(true)}}/>}</label>)}</div>}
+   {editable&&<div className="grid sm:grid-cols-2 gap-3">{[['receiver','接收人'],['due_date','期望交付日期'],['tenant_name','租户名称'],['tenant_id','租户ID'],['bot_id','botID'],['period','需求周期'],['requirements','需求与交付要求'],['remarks','备注']].map(([k,label])=><label key={k} className="text-sm space-y-1 block"><span>{label}</span>{k==='receiver'?<select className={inputClass} value={base[k]||''} onChange={e=>{changeBase(k,e.target.value)}}><option value="">请选择</option><option>三火</option><option>吉米</option></select>:<input className={inputClass} type={k==='due_date'?'date':'text'} value={base[k]||''} onChange={e=>{setBase({...base,[k]:e.target.value});setDirty(true)}}/>}</label>)}</div>}
   </section>
   <section className="space-y-3">
    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">操作清单（{draft.operations.filter(o=>o.selected).length} 项已选择）</h3>{editable&&<div className="flex gap-2"><select aria-label="添加操作类型" className={inputClass} value={addKind} onChange={e=>setAddKind(e.target.value)}><option value="">添加其他操作</option>{Object.entries(GD_OPERATIONS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select><button className={buttonClass} disabled={busy||!addKind} onClick={add}>添加</button></div>}</div>

@@ -30,3 +30,14 @@ test('重启核查中断任务保留关联，写业务操作不自动重放，�
 test('目标及材料预检失败不能正式派单或创建任务',async()=>{const f=fixture();const o=await f.create();const service=createGdWorkflow({...f.config,preflight:async()=>{throw Error('材料格式不支持');}});await assert.rejects(service.confirm(o.id,submitter,1),/材料格式/);assert.equal(service.get(o.id).status,'awaiting_scope');assert.equal(service.get(o.id).workflow.jobs.length,0);assert.equal(f.calls.length,0);f.db.close();});
 
 test('质检问题完整传给依赖的Agent优化，保留来源任务关联',async()=>{const a=op('zj',{botId:'6090720',prompt:'依据',tenantId:'279220',days:7,table:'outbound',callSource:'fetch'},'op1'),b=op('ao',{botId:'6090720',mode:'called',tenantId:'279220',requirementBrief:'按质检问题改进'},'op2');b.dependsOn=['op1'];const f=fixture({operations:[a,b]});const o=await f.create();await f.service.confirm(o.id,submitter,1);await f.flush();const first=f.calls[0].job;const issues=[{rule:'错误承诺',calls:3,evidence:'具体证据'}];f.states.set(first,{status:'done',delivery:{result:JSON.stringify({issues:{issues}})}});await f.flush();assert.deepEqual(f.calls[1].op.params.qcProblems,issues);assert.deepEqual(f.calls[1].op.params.sourceTaskIds,['zj:'+first]);f.db.close();});
+test('未确认旧工单启动时补齐已有字段并更新版本，重复启动不重复改版',async()=>{
+ const f=fixture();const o=await f.create();f.orders.set(o.id,{...f.orders.get(o.id),media:'语音',version:'saas',engine:'agent',tenant_id:'279220',period:'2026-12-6至2026-12-9',requirements:'巡检近3天通话，出报告'});
+ f.db.prepare('UPDATE gd_workflows SET plan=? WHERE order_id=?').run(JSON.stringify({summary:'用户补充操作',operations:[op('xj',{})],gaps:[]}),o.id);
+ const stop=f.service.start();await f.flush();stop();let cur=f.service.get(o.id);assert.equal(cur.workflow.revision,2);assert.equal(cur.workflow.plan.operations[0].params.tenantId,'279220');assert.equal(cur.workflow.plan.operations[0].params.periodStart,'2026-12-06');assert.ok(cur.workflow.plan.gaps.every(g=>!g.includes('缺少开始日期')));
+ const stopAgain=f.service.start();await f.flush();stopAgain();assert.equal(f.service.get(o.id).workflow.revision,2);f.db.close();
+});
+test('保存补充操作由服务端继承基础字段；单独覆盖及上游引用保持原值',async()=>{
+ const f=fixture();let o=await f.create();f.orders.set(o.id,{...f.orders.get(o.id),tenant_id:'279220',bot_id:'6090720',requirements:'优化现有配置'});
+ o=f.service.save(o.id,submitter,{revision:1,plan:{operations:[op('ao',{mode:'draft'},'a'),op('ao',{botId:'123456',mode:'draft'},'b')]}});assert.equal(o.workflow.plan.operations[0].params.botId,'6090720');assert.equal(o.workflow.plan.operations[1].params.botId,'123456');assert.equal(o.workflow.plan.operations[0].params.requirementBrief,'优化现有配置');
+ o=f.service.save(o.id,submitter,{revision:o.workflow.revision,plan:o.workflow.plan,order:{bot_id:'987654'}});assert.equal(o.workflow.plan.operations[0].params.botId,'987654');assert.equal(o.workflow.plan.operations[1].params.botId,'123456');f.db.close();
+});
