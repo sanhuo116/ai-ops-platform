@@ -1,0 +1,63 @@
+{
+  "name": "lushan",
+  "display_name": "九江文旅·庐山景区",
+  "tenant_id": "97702720",
+  "bot_id": "6090720",
+  "bot_name": "庐小悠",
+  "login": {
+    "phone_env": "BYAI_PHONE",
+    "password_env": "BYAI_PASSWORD"
+  },
+  "platform": {
+    "record_page": "/aicc/callrecords/incoming",
+    "list_api": "/bygw/api/task/getInboundCallLogList",
+    "export_prefix": "EX"
+  },
+  "chat": {
+    "feishu_chat_id_env": "BYAI_FEISHU_CHAT_ID"
+  },
+  "slots": {
+    "workday_count": 12,
+    "night_slot": "1900-0800"
+  },
+  "generic_rules": [
+    "R01",
+    "R02",
+    "R03",
+    "R04",
+    "R07",
+    "R08",
+    "R11",
+    "R12",
+    "R13",
+    "R14"
+  ],
+  "pattern_rules": [
+    "R06",
+    "R09",
+    "R10"
+  ],
+  "extra_rules": [
+    "R05",
+    "R15",
+    "R16",
+    "R17",
+    "R18"
+  ],
+  "review_rules": [
+    "R01",
+    "R04",
+    "R05",
+    "R06",
+    "R07",
+    "R08",
+    "R12",
+    "R13",
+    "R14",
+    "R15",
+    "R16",
+    "R17",
+    "R18"
+  ],
+  "notes": "R05 优惠完整输出/R15 金额/R16 户籍/R17 索道观光车/R18 年龄优惠 依赖 assets/ 条款原文"
+}

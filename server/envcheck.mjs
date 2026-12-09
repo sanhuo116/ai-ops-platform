@@ -22,6 +22,7 @@ export const REQUIRED_SKILLS = [
   { name: 'leitu-branch-question', role: '垒土分支/问题库/发布', need: ['scripts/branch.mjs', 'scripts/question.mjs'] },
   { name: 'zhengze-shengcheng', role: '正则自动生成引擎', need: ['scripts/gen-engine.mjs'] },
   { name: 'voiceagent-evidence-driven-optimizer', role: '星球会话/接口公共依赖（planet.py）', need: ['scripts/planet.py'] },
+  { name: 'zhijian-all', role: 'Agent质检引擎（规则注册制质检 + 场景包）', need: ['scripts/zhijian/core.py', 'scripts/zhijian/transcript.py', 'scripts/zhijian/rules_generic.py', 'scripts/zhijian/facts.py', 'scripts/zhijian/grounding.py'] },
 ];
 
 // 单个技能完整性：目录存在 + 关键脚本齐全

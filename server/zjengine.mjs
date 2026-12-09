@@ -4,15 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { skillDir, pythonBin } from './skillpaths.mjs';
 
-const PY = process.env.DSH_PYTHON
-  || path.join(process.env.HOME || '', '.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/bin/python3');
-// zhijian-all skill 位置：优先环境变量 → 工作区 .agents/skills（repo 上一级）→ 用户级 ~/.agents/skills
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const SKILL_DIR = process.env.ZHIJIAN_SKILL_DIR
-  || (fs.existsSync(path.join(HERE, '..', '..', '.agents', 'skills', 'zhijian-all'))
-    ? path.join(HERE, '..', '..', '.agents', 'skills', 'zhijian-all')
-    : path.join(process.env.HOME || '', '.agents', 'skills', 'zhijian-all'));
+const PY = pythonBin();
+// zhijian-all skill 位置：统一走 skillpaths 解析（env 显式 > 仓库 skills/ > ~/.codex > ~/.agents）
+const SKILL_DIR = process.env.ZHIJIAN_SKILL_DIR || skillDir('zhijian-all')
+  || path.join(process.env.HOME || '', '.agents', 'skills', 'zhijian-all');
 
 // 场景包模板：通用 10 规则全启用；自定义规则经 rules_scene.py 注入
 const SCENARIO_JSON = cfg => JSON.stringify({
