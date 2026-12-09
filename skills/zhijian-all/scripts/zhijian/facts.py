@@ -198,7 +198,9 @@ def parse_kb(path=None) -> List[KBEntry]:
         p = MATERIALS / "九江文旅知识库.xls"
     elif isinstance(path, (str, Path)) and Path(path).is_dir():
         xls = sorted(Path(path).glob("*.xls*"))
-        p = xls[0] if xls else MATERIALS / "九江文旅知识库.xls"
+        if not xls:
+            return []
+        p = xls[0]
     else:
         p = Path(path)
     df = pd.read_excel(p, header=0)
@@ -221,7 +223,7 @@ def build_factbase(assets_dir=None) -> FactBase:
     缺省用模块探测（兼容单场景平铺部署）。"""
     base = Path(assets_dir) if assets_dir else MATERIALS
     prompt_p = base / "大模型提示词_全文.md"
-    fb = parse_prompt(prompt_p.read_text(encoding="utf-8"))
+    fb = parse_prompt(prompt_p.read_text(encoding="utf-8") if prompt_p.exists() else "")
     kb = parse_kb(base)
     fb.kb_entries = kb
     return fb

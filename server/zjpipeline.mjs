@@ -18,8 +18,7 @@ const SANHUO = dlcSkillDir();
 const T_OUT = 'DataLakeCatalog.byai_bigdata.dwd_call_call_instance_sh_di';
 const T_IN_LOG = 'DataLakeCatalog.byai_bigdata.dwd_call_byrobotprod_inbound_instance_log_di';
 const T_IN_INST = 'DataLakeCatalog.byai_bigdata.dwd_call_inbound_instance_sh_di';
-const PY = process.env.DSH_PYTHON
-  || path.join(process.env.HOME || '', '.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/bin/python3');
+const PY = pythonBin();
 
 fs.mkdirSync(ZJ_DIR, { recursive: true });
 

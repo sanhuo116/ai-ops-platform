@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Set
 
 # 词表由调用方注入（场景 lexicon），不绑定具体场景
-LX = None  # type: ignore
 from .facts import FactBase
 from .transcript import extract_money
 
@@ -31,6 +30,7 @@ def _norm_money(s: str) -> str:
 
 @dataclass
 class Grounding:
+    lexicon: object = field(default=None, repr=False)
     money: Set[str] = field(default_factory=set)
     dates: Set[str] = field(default_factory=set)     # 月-日
     times: Set[str] = field(default_factory=set)     # 时:分
@@ -45,7 +45,7 @@ class Grounding:
 
     @classmethod
     def build(cls, fb: FactBase, lexicon=None) -> "Grounding":
-        g = cls()
+        g = cls(lexicon=lexicon)
         texts = []
         for c in fb.policy_clauses:
             g.clauses.append({"id": c.clause_id, "name": c.name,
@@ -95,6 +95,7 @@ class Grounding:
         return False
 
     def entity_overlap(self, text: str) -> Set[str]:
+        lexicon = self.lexicon
         return {w for w in (getattr(lexicon, "SPOTS", []) + getattr(lexicon, "GROUPS", []) + getattr(lexicon, "PROOFS", []) + getattr(lexicon, "CHANNELS", []))
                 if w in text and w not in _GENERIC}
 

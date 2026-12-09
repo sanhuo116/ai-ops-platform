@@ -276,6 +276,6 @@ DLC 的 `DescribeUserInfo(DataAuth)` 清单可能与实际执行权限不一致�
 
 访问 `/aiops/env` 可查看运行依赖和按模块划分的缺口。`summary.coreReady` 只代表基础技能/种子/Python 齐全；`summary.ready` 还要求 LLM 凭据、DLC、星球会话、CDP 和 Agent 质检引擎就绪。LLM 只检查是否配置，不以此宣称模型服务可用；星球会话通过账号接口独立校验，不依赖固定 bot 或 Chrome 页签。当前会话格式未提供可信到期时间，页面不估算剩余天数。
 
-管理员可在本机终端运行 `python3 deploy/configure-llm.py` 录入 LLM 密钥（隐藏输入，写入系统钥匙串，service=`dsh-llm`、account=`BYAI_API_KEY`）；环境变量优先，兼容历史反置的钥匙串条目。录入后刷新环境健康页并手动重跑失败任务。Agent 质检还需要 `zhijian-all` 的 `scripts/zhijian/` 执行器，可部署到项目 `skills/` 或用 `ZHIJIAN_SKILL_DIR` 指定目录。
+管理员可在本机终端运行 `python3 deploy/configure-llm.py` 录入 LLM 密钥（隐藏输入，写入系统钥匙串，service=`dsh-llm`、account=`BYAI_API_KEY`）；环境变量优先，兼容历史反置的钥匙串条目。录入后刷新环境健康页并手动重跑失败任务。Agent 质检引擎 `zhijian-all` 已随项目 `skills/` 分发，也可用 `ZHIJIAN_SKILL_DIR` 指定目录；更新后按 `deploy/requirements.txt` 安装依赖（含知识库解析所需的 pandas），运行 `node --test tests/zj-runtime.test.mjs` 验证内置场景与平台按天报告交付。详情见 [Agent 质检发布验证](docs/2026-12-09-agent-review-release.md)。
 
 关键词任务默认最多尝试 60 次，`KW_MAX_ATTEMPTS` 必须为正整数。自动重试和重启都保留累计次数，failed 不自动复活；用户手动重跑才重置预算。缺失 LLM 凭据或不可恢复的认证/网络错误直接终止，保留最后诊断。手工给定列表的纯本地适配不要求模型密钥。完整复核与未满足的外部条件见 [批量跑测复核记录](docs/2026-12-09-batch-review.md)。回归运行 `node --test tests/*.test.mjs`。
