@@ -21,6 +21,7 @@ const DELIV = [
   ['changes', '正则改动汇总（分bot）', FileSpreadsheet, 'xlsx · 改动总览/每bot明细/验证口径'],
   ['report', '巡检报告', FileText, 'md · 巡检结论/优化方案/剩余问题/文件清单'],
   ['detail', '修改明细', FileText, 'md · 文件级对照/备份回滚/验证口径/平台写入状态'],
+  ['bundle', '优化后话术包', PackageCheck, 'zip · 采纳改动已写回的完整话术包，可直接导入星球平台'],
 ]
 
 function Status({ t }) {
@@ -93,6 +94,7 @@ export function SyTaskDetail() {
   }, [id])
   if (!t) return <div className="p-8 text-muted-foreground">加载中…</div>
   const result = t.result
+  const taskParams = (() => { try { return JSON.parse(t.params || '{}'); } catch { return {}; } })()
   const running = t.status === 'running' || t.status === 'queued'
   const stageOrder = ['import', 'bundle', 'engine', 'audit', 'fix', 'deliver']
   const curStage = stageOrder.indexOf(t.stage)
@@ -180,9 +182,14 @@ export function SyTaskDetail() {
           <div className="font-medium">交付清单（四件套）</div>
           <div className="grid gap-3 sm:grid-cols-2">
             {DELIV.map(([key, name, Icon, desc]) => {
-              const file = result.deliverables[key]
+              const file = key === 'bundle'
+                ? (taskParams?.syncState?.bundle?.zip ? 'synced' : null)
+                : result.deliverables[key]
+              const href = key === 'bundle'
+                ? appPath(`/api/sy/tasks/${t.id}/optimized-bundle`)
+                : appPath(`/api/sy/tasks/${t.id}/deliverables/${key}`)
               return (
-                <a key={key} href={appPath(`/api/sy/tasks/${t.id}/deliverables/${key}`)}
+                <a key={key} href={href}
                   className={`flex items-start gap-3 rounded-xl border p-4 transition ${file ? 'border-border hover:bg-secondary/50' : 'border-border opacity-50 pointer-events-none'}`}>
                   <Icon size={20} className="mt-0.5 text-primary shrink-0" />
                   <div className="min-w-0">
