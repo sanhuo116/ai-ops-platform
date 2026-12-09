@@ -184,8 +184,11 @@ export function writeBundle(taskId, log = () => { }) {
           if (byName.length) kids = byName;
         }
         if (!kids.length) { results.push({ ...op, env, ok: false, status: 'branch_not_found', msg: `树上未找到分支「${op.branch}」` }); continue; }
-        let kwN = 0, akdN = 0, errMsg = '', nearInfo = '';
+        let kwN = 0, akdN = 0, errMsg = '', nearInfo = '', presentN = 0;
         for (const kid of kids) {
+          // 写前探测：目标正则是否已在子树 keyword 元素里（幂等重跑识别）
+          const _parts = String(kid.keyword || '').split(',').filter(Boolean);
+          if (op.newPat && _parts.includes(op.newPat)) presentN++;
           const r = applyOpToChild(kid, op);
           kwN += r.kw || 0; akdN += r.akd || 0;
           if (r.error) errMsg = r.error;
@@ -196,10 +199,10 @@ export function writeBundle(taskId, log = () => { }) {
           ...op, env,
           ok: kwN > 0,
           kw: kwN, akd: akdN,
-          status: kwN > 0 ? 'applied' : (errMsg ? 'invalid_pattern' : 'not_found'),
+          status: kwN > 0 ? 'applied' : (errMsg ? 'invalid_pattern' : (presentN > 0 ? 'already_applied' : 'not_found')),
           msg: errMsg || (kwN > 0
             ? `${op.kind === 'modify' ? '替换' : '追加'} keyword ${kwN} 处${akdN ? ` + answerKeywordDef ${akdN} 处` : '（该 child 无按分支分组的 akd，仅 keyword）'}${nearInfo}`
-            : '树上未找到目标正则（可能已人工修改）'),
+            : (presentN > 0 ? '目标正则已在树上（此前写回已生效，幂等跳过）' : '树上未找到目标正则（可能已人工修改）')),
         });
         doneAny = doneAny || kwN > 0;
       }
@@ -326,8 +329,11 @@ export async function syncToPlatform(taskId, log = () => { }, { dryRun = false }
           if (byName.length) kids = byName;
         }
         if (!kids.length) { opStatus.push({ op, n: 0, kw: 0, akd: 0, msg: `树上未找到分支「${op.branch}」` }); continue; }
-        let kwN = 0, akdN = 0, errMsg = '', nearInfo = '';
+        let kwN = 0, akdN = 0, errMsg = '', nearInfo = '', presentN = 0;
         for (const kid of kids) {
+          // 写前探测：目标正则是否已在子树 keyword 元素里（幂等重跑识别）
+          const _parts = String(kid.keyword || '').split(',').filter(Boolean);
+          if (op.newPat && _parts.includes(op.newPat)) presentN++;
           const r = applyOpToChild(kid, op);
           kwN += r.kw || 0; akdN += r.akd || 0;
           if (r.error) errMsg = r.error;
