@@ -3,7 +3,7 @@ import React, { useState, useRef } from 'react'
 import { ClipboardList, Loader2, CheckCircle2, AlertCircle, Play, Upload, X, FileText, Mic, Bot } from 'lucide-react'
 
 // 工单提交：字段与必填规则严格对齐 wiki《工单中心》表单
-// 话术制作：接收人/要点交付要求/材料/租户id/期望交付日期必填（私有化租户默认公安saas；botid 非必填）
+// 话术制作：版本/引擎/接收人/要点交付要求/材料/租户id/期望交付日期必填（私有化租户默认公安saas；botid 非必填）
 // 话术巡检 & 话术优化：指定接收人/租户id/周期/期望交付日期必填；优化另需 botid；语音场景需 saas|私有化 + agent|规则版
 
 const TYPES = ['话术制作', '话术巡检', '话术优化']
@@ -48,11 +48,13 @@ export default function GdNew() {
 
   const isMake = type === '话术制作'
   const isVoice = media === '语音'
-  const needEngine = isVoice && type !== '话术制作'
+  const needEngine = isMake || isVoice
 
   const submit = async () => {
     setSubmitting(true); setError('')
     try {
+      if (needEngine && !version) throw new Error('请选择版本（saas 或私有化）')
+      if (needEngine && !engine) throw new Error('请选择引擎（agent 或规则版）')
       const fd = new FormData()
       fd.append('title', title || [media, type].filter(Boolean).join('-'))
       fd.append('tenant_name', tenantName)
@@ -148,7 +150,7 @@ export default function GdNew() {
               </div>
             </Field>
 
-            {!isMake && isVoice && (
+            {needEngine && (
               <>
                 <Field label="版本" required>
                   <Select value={version} onChange={setVersion} options={['saas', '私有化']} />

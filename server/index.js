@@ -1749,6 +1749,10 @@ route('POST', /^\/api\/gd\/orders$/, async (m, body, q, req, headers) => {
   if (!['话术制作', '话术巡检', '话术优化'].includes(order.type)) return bad('工单类型必填（话术制作/话术巡检/话术优化）');
   // wiki 第1条：2选项选择文本 → 指定接收人默认吉米
   if (order.media === '文本' && !order.receiver) order.receiver = '吉米';
+  if (order.type === '话术制作' || order.media === '语音') {
+    if (!['saas', '私有化'].includes(order.version)) return bad('请选择 saas 或私有化');
+    if (!['agent', '规则版'].includes(order.engine)) return bad('请选择 agent 或规则版');
+  }
   if (order.type === '话术制作') {
     if (!order.receiver) return bad('话术制作必须指定接收人');
     if (!order.requirements) return bad('要点和交付要求必填');
@@ -1760,8 +1764,6 @@ route('POST', /^\/api\/gd\/orders$/, async (m, body, q, req, headers) => {
   } else {
     if (!['文本', '语音'].includes(order.media)) return bad('请选择文本或语音');
     if (order.media === '语音') {
-      if (!['saas', '私有化'].includes(order.version)) return bad('请选择 saas 或私有化');
-      if (!['agent', '规则版'].includes(order.engine)) return bad('请选择 agent 或规则版');
       if (!['三火', '吉米'].includes(order.receiver)) return bad('指定接收人只能选 三火 或 吉米');
     }
     if (!order.receiver) return bad('指定接收人必填');

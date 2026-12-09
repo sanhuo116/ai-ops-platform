@@ -262,6 +262,8 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/cc.indata.spagent
 
 通过 cc-connect 发布时，按 `AGENTS.md` 使用 `/Users/liupeng/.cc-connect/ai-ops-restart` 完成重启。
 
+工单提交中，话术制作也必须选择版本（saas / 私有化）和引擎（agent / 规则版），文本与语音形态均显示这两项；前后端同步校验并保存至工单。
+
 工单创建后由 `lark-cli --as bot` 向接收人发送飞书通知，必须在服务运行账号下配置应用，并将接收人加入该应用的可用范围。`server/gdnotify.mjs` 的接收人 open_id 与应用绑定（当前应用 `cli_a941fd0dc7795bb3`）；切换应用时需重新核实映射，未知接收人会明确报错。通知状态、消息 ID 和失败原因保存在工单中，工单详情可补发接收通知，已有成功回执的工单不会重复发送。报错 `230013` 表示机器人对用户不可用，需要管理员调整可用范围并发布应用后再补发；不能通过改本机校验解决。通知摘要含工单详情链接，附件随后异步发送；发送失败的附件仍可从平台下载。回归：`node --test tests/gdnotify.test.mjs tests/auth.test.mjs`。
 
 报告与 DLC 取数运行时按 `AIOPS_PYTHON` → 项目 `data/runtime/venv` → 旧 `DSH_PYTHON` → `python3` 选择解释器，兼容现有 LaunchAgent。
