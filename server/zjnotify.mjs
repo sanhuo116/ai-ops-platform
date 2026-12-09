@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { NOTIFICATION_APP_ID, resolveReceiverOpenId } from './gdnotify.mjs';
 
 // 推送目标群：默认「客户成功」；配置文件 data/zj-config.json 可覆盖 {"feishuChatId":"oc_xxx","feishuChatName":"..."}
 const DEFAULT_CHAT_NAME = '客户成功';
@@ -167,13 +168,14 @@ export async function pushZjTaskReport(task, dayFiles) {
 // 群名：质检结果-{bot名}-{yyyymmdd}；同一任务复用已建群（chat_id 存任务 result.notifyGroup）
 
 // 三火固定成员（lark-cli 当前授权用户）
-const OWNER_OPEN_ID = 'ou_b2854c04f3ebf73a70e3ac0128a3fdb4';
-const CLI_BOT_APP_ID = 'cli_aa92486c9cfb9bb4';
+const OWNER_OPEN_ID = resolveReceiverOpenId('三火').openId;
+const CLI_BOT_APP_ID = NOTIFICATION_APP_ID;
 
 // 提交人姓名/账号 → 飞书 open_id（已知映射；本地模式默认三火）
 const USER_DIR = {
-  '三火': 'ou_b2854c04f3ebf73a70e3ac0128a3fdb4',
-  '本地模式': 'ou_b2854c04f3ebf73a70e3ac0128a3fdb4',
+  '三火': OWNER_OPEN_ID,
+  'sanhuo@byai.com': OWNER_OPEN_ID,
+  '本地模式': OWNER_OPEN_ID,
 };
 
 export function resolveSubmitterOpenId(submitter) {
@@ -185,12 +187,12 @@ export function resolveSubmitterOpenId(submitter) {
 }
 
 // 建「质检结果」群；已有 chatId 则复用。返回 {chatId, created, error}
-export async function ensureZjResultGroup({ taskName, botLabel, submitter }) {
+export async function ensureZjResultGroup({ taskName, botLabel, submitter }, { run = _run, logEvent = log } = {}) {
   const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const groupName = `质检结果-${botLabel}-${date}`.slice(0, 60);
   // 复用：查同名群（user 身份可见的群）
   if (taskName) {
-    const found = _run(['im', '+chat-search', '--query', groupName, '--as', 'user']);
+    const found = run(['im', '+chat-search', '--query', groupName, '--as', 'user']);
     const m = (found.out || '').match(/oc_[0-9a-f]{32}/);
     if (found.ok && m) return { chatId: m[0], created: false, groupName };
   }
@@ -199,16 +201,16 @@ export async function ensureZjResultGroup({ taskName, botLabel, submitter }) {
     '--as', 'user',
     '--name', groupName,
     '--description', `Agent质检任务「${taskName || ''}」结果推送群`.slice(0, 100),
-    '--users', [OWNER_OPEN_ID, submitterOid].filter(Boolean).join(','),
+    '--users', [...new Set([OWNER_OPEN_ID, submitterOid].filter(Boolean))].join(','),
     '--bots', CLI_BOT_APP_ID,
   ];
-  const r = _run(args);
+  const r = run(args);
   const m = (r.out || '').match(/oc_[0-9a-f]{32}/);
   if (r.ok && m) {
-    log(`已建群 ${groupName}：${m[0]}（成员：三火 + cli bot${submitterOid && submitterOid !== OWNER_OPEN_ID ? ' + 提交人' : ''}）`);
+    logEvent(`已建群 ${groupName}：${m[0]}（成员：三火 + cli bot${submitterOid && submitterOid !== OWNER_OPEN_ID ? ' + 提交人' : ''}）`);
     return { chatId: m[0], created: true, groupName };
   }
-  log(`建群失败：${(r.out || '').slice(0, 300)}`);
+  logEvent(`建群失败：${(r.out || '').slice(0, 300)}`);
   return { chatId: null, created: false, groupName, error: (r.out || '').slice(-300) };
 }
 
@@ -216,7 +218,7 @@ export async function ensureZjResultGroup({ taskName, botLabel, submitter }) {
 export async function pushZjTaskReportToGroup(task, dayFiles, { submitter } = {}) {
   const botLabel = task.bot_name ? `${task.bot_name}（bot ${task.bot_id}）` : `bot ${task.bot_id}`;
   const g = await ensureZjResultGroup({ taskName: task.name || task.id, botLabel, submitter: submitter ?? task.submitter });
-  if (!g.chatId) return { ok: false, reason: 'group-create-failed', detail: g.error, groupName: g.groupName };
+  if (!g.chatId) return { ok: false, sent: 0, fails: Object.keys(dayFiles), reason: 'group-create-failed', error: g.error || '质检结果群创建失败', groupName: g.groupName };
   const days = Object.keys(dayFiles).sort();
   let sent = 0;
   const fails = [];

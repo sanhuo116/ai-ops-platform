@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { updateTask, clearOptimizations, addOptimization, db } from './store.mjs';
 import { resolveCompanyId } from './companyresolve.mjs';
 import { dlcSkillDir, pythonBin } from './skillpaths.mjs';
+import { dlcQuery } from './dlcquery.mjs';
 import { parseBundle, parseKb, findDeadKb, auditTree, auditKb, buildOptimizations } from './stages/audit.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -423,19 +424,6 @@ const T_OUT = 'DataLakeCatalog.byai_bigdata.dwd_call_call_instance_sh_di';
 const T_IN_LOG = 'DataLakeCatalog.byai_bigdata.dwd_call_byrobotprod_inbound_instance_log_di';
 const T_IN_INST = 'DataLakeCatalog.byai_bigdata.dwd_call_inbound_instance_sh_di';
 
-function dlcQuery(sql, tables) {
-  if (!SANHUO) throw new Error('DLC 取数执行器缺失，请部署 skills/qushu-xunjian');
-  const args = ['scripts/tencent_query.py', '--config', 'references/config.json',
-    '--operation', 'submit', '--credentials-keychain', '--sql', sql];
-  for (const t of tables) args.push('--authorized-table', t);
-  const r = spawnSync(pythonBin(), args, { cwd: SANHUO, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
-  if (r.status !== 0) throw new Error(`DLC 取数失败：${(r.stderr || r.stdout || '').slice(0, 500)}`);
-  let d;
-  try { d = JSON.parse(r.stdout); } catch { throw new Error(`DLC 返回非 JSON：${(r.stdout || '').slice(0, 300)}`); }
-  if (!d.ok) throw new Error(`DLC 错误：${JSON.stringify(d).slice(0, 500)}`);
-  return d.rows || [];
-}
-
 // ---------------- 通话记录：三种来源 ----------------
 // 1) 取数（data-sanhuo DLC）—— params.callSource = 'fetch'（默认）
 // 2) 用户上传文件 —— params.callSource = 'upload'（data/tasks/<id>/calls.jsonl 已由上传接口生成）
@@ -493,7 +481,7 @@ export async function stageFetch(taskId, task) {
 
   const rows = [];
   const PAGE = 2000;
-  const whereTime = `dt >= '${dtFrom}' AND dt <= '${dtTo}'`;
+  const whereTime = (alias = '') => `${alias}dt >= '${dtFrom}' AND ${alias}dt <= '${dtTo}'`;
   if (inbound) {
     // 呼入：log 表一行一轮，按 inbound_instance_log_id 排序才是正确对话顺序；
     // robot 过滤与状态需关联实例表（log 表无 robot_def_id）
@@ -501,7 +489,7 @@ export async function stageFetch(taskId, task) {
       const sql = `SELECT l.inbound_instance_id AS call_id, l.speaker_type AS speaker_type, l.content AS content
         FROM ${T_IN_LOG} l
         LEFT JOIN ${T_IN_INST} i ON i.inbound_instance_id = l.inbound_instance_id AND i.dt = l.dt
-        WHERE l.company_id = ${companyId} AND l.${whereTime.replace(/dt/g, 'dt')} AND i.robot_def_id = ${task.bot_id}
+        WHERE l.company_id = ${companyId} AND ${whereTime('l.')} AND i.robot_def_id = ${task.bot_id}
         ORDER BY l.inbound_instance_id, l.inbound_instance_log_id LIMIT ${PAGE} OFFSET ${offset}`;
       const batch = dlcQuery(sql, [T_IN_LOG, T_IN_INST]);
       rows.push(...batch);
@@ -512,7 +500,7 @@ export async function stageFetch(taskId, task) {
       const cond = [`company_id = ${companyId}`, `robot_def_id = ${task.bot_id}`];
       if (task.params?.minDuration) cond.push(`duration > ${Number(task.params.minDuration)}`);
       const sql = `SELECT call_instance_id, content FROM ${T_OUT}
-        WHERE ${whereTime} AND ${cond.join(' AND ')} ORDER BY call_instance_id LIMIT ${PAGE} OFFSET ${offset}`;
+        WHERE ${whereTime()} AND ${cond.join(' AND ')} ORDER BY call_instance_id LIMIT ${PAGE} OFFSET ${offset}`;
       const batch = dlcQuery(sql, [T_OUT]);
       rows.push(...batch);
       if (batch.length < PAGE) break;

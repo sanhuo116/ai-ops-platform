@@ -270,6 +270,10 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/cc.indata.spagent
 
 DLC 的 `DescribeUserInfo(DataAuth)` 清单可能与实际执行权限不一致。2026-12-08 已对三张巡检明细表执行单日 `LIMIT 1` 只读探测并确认成功，表名固定在 `skills/qushu-xunjian/references/config.json` 的 `query.explicit_read_tables`。该配置仅补充项目的本地查询范围；腾讯云仍校验实际权限，已知列权限限制与只读 SQL 检查保留，清单中的相近表名不作为替代数据源。回归检查：`data/runtime/venv/bin/python -B tests/test_dlc_scope.py`。
 
+DLC 任务失败会保留云端 `OutputMessage`；`-1` 不能单独作为瞬时错误的依据。已识别的瞬时服务错误最多退避重试 3 次（1/3/9 秒），SQL、权限、取消及未知错误直接保留原因。SaaS 与 Agent 质检共用 CLI 结果校验，未完成/截断结果不会当作零通话。回归：`data/runtime/venv/bin/python -B tests/test_dlc_retry.py`、`node --test tests/dlc-query.test.mjs`。
+
+质检通知失败独立记录，不推翻已完成的质检结论；当前应用与三火身份映射复用工单通知配置。历史通知阶段失败任务可先用 `data/runtime/venv/bin/python -B deploy/recover-zj-notify.py --task <id>` 核验，再加 `--apply` 恢复结果。恢复前自动备份数据库，并校验通话覆盖、明细/汇总、问题清单和全部 Word 报告；不重新质检、不建群、不补发通知。第二轮复核见 [优化记录](docs/2026-12-09-round2-fixes.md)。
+
 首次部署可以空库启动。SaaS 规则巡检依赖原环境导出的 `data/seed/regexlib.json`，补齐后重启即可导入。巡检报告、Agent 质检及 DLC 取数另需相应执行器和业务凭据。
 
 ### 批量跑测后的环境健康与重试策略

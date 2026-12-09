@@ -30,6 +30,30 @@ class QueryClientError(RuntimeError):
     """An actionable error safe to show to a user."""
 
 
+class QueryTaskError(QueryClientError):
+    """A terminal query failure, retaining the cloud diagnosis for retry decisions."""
+
+    def __init__(self, task_id: str, status: str, detail: str):
+        self.task_id, self.status, self.detail = task_id, status, detail
+        super().__init__(f"查询任务 {task_id} 失败，状态：{status}；云端原因：{detail or '未提供'}")
+
+
+def _transient_task_failure(exc: QueryTaskError) -> bool:
+    # -1 means FAILED, not necessarily a temporary service error. SQL compilation,
+    # authorization, resource limits and cancellation must never be resubmitted.
+    if exc.status != "-1":
+        return False
+    if re.search(r"ambiguous|analysisexception|parseexception|syntax|unresolved|"
+                 r"not.?found|does not exist|access.?denied|unauthori[sz]ed|permission|"
+                 r"authfailure|invalid|outofmemory|resource.?limit|cancel|权限|语法|歧义",
+                 exc.detail, re.I):
+        return False
+    return bool(re.search(r"internal.?error|service.?unavailable|temporar|try again|"
+                          r"engine.*(?:busy|unavailable)|connection.*(?:reset|closed)|"
+                          r"executor.*lost|fetchfailed|服务繁忙|稍后重试|暂时不可用",
+                          exc.detail, re.I))
+
+
 def _sha256_hex(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
@@ -798,7 +822,7 @@ def _fetch_result_pages(
     }
 
 
-def submit_and_wait(
+def _submit_and_wait_once(
     client: TencentQueryClient,
     config: Dict[str, Any],
     body: Dict[str, Any],
@@ -869,7 +893,11 @@ def submit_and_wait(
                 "状态接口未返回 status；请检查 actions.status.status_paths"
             )
         if status in failure_statuses:
-            raise QueryClientError(f"查询任务 {task_id} 失败，状态：{status}")
+            detail = str(_first_path(status_response, [
+                "Response.TaskInfo.OutputMessage", "Response.TaskInfo.ErrorMessage",
+                "Response.TaskInfo.ErrorMsg",
+            ]) or "").strip().split("\n", 1)[0][:1200]
+            raise QueryTaskError(task_id, status, detail)
         if status in success_statuses:
             return _fetch_result_pages(client, config, task_id)
         if time.monotonic() >= deadline:
@@ -879,6 +907,38 @@ def submit_and_wait(
                 "warning": f"等待超过 {max_wait} 秒，请使用 status/result 继续查询",
             }
         time.sleep(max(0.1, interval))
+
+
+def submit_and_wait(
+    client: TencentQueryClient,
+    config: Dict[str, Any],
+    body: Dict[str, Any],
+    wait: bool,
+    max_wait_seconds: Optional[int],
+) -> Dict[str, Any]:
+    # All callers (CLI and report fetcher) share the same bounded policy.
+    # Retry only a terminal, explicitly transient failure; a still-running task,
+    # polling deadline or transport error is not resubmitted here.
+    delays = (1, 3, 9)
+    failed_task_ids = []
+    for attempt in range(len(delays) + 1):
+        try:
+            result = _submit_and_wait_once(client, config, body, wait, max_wait_seconds)
+            if failed_task_ids:
+                result["retry"] = {"retries": len(failed_task_ids), "failed_task_ids": failed_task_ids}
+            return result
+        except QueryTaskError as exc:
+            if not wait or not _transient_task_failure(exc):
+                raise
+            failed_task_ids.append(exc.task_id)
+            if attempt == len(delays):
+                raise QueryClientError(
+                    f"{exc}；已完成 3 次退避重试，DLC 返回瞬时服务错误；"
+                    f"失败任务：{','.join(failed_task_ids)}。请稍后重试或检查数据引擎状态"
+                ) from exc
+            print(f"DLC 任务 {exc.task_id} 返回瞬时错误，{delays[attempt]} 秒后重试 "
+                  f"{attempt + 1}/3", file=sys.stderr)
+            time.sleep(delays[attempt])
 
 
 def _tokenize_sql(sql: str) -> List[Tuple[str, str]]:

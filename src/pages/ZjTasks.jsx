@@ -84,7 +84,8 @@ export default function ZjTasks() {
                       <Send size={12} />
                       {result.notify.skipped ? '推送已关闭'
                         : result.notify.ok ? `已拉群推送 ${result.notify.sent} 天${result.notify.groupCreated ? '（新建群）' : ''}`
-                        : `推送失败 ${result.notify.fails?.length || 0} 天`}
+                        : result.notify.deliveryUnknown ? '历史推送未确认'
+                        : `推送未完成${result.notify.fails?.length ? ` · ${result.notify.fails.length} 天` : ''}`}
                     </span>
                   )}
                 </div>
@@ -276,7 +277,7 @@ export function ZjTaskDetail() {
         <div className="text-xs text-muted-foreground">
           飞书推送：{result.notify.skipped ? '已关闭'
             : result.notify.ok ? `已推送 ${result.notify.sent} 天报告至「${result.notify.groupName || '质检结果群'}」${result.notify.chatId ? `（${result.notify.chatId}）` : ''}`
-            : `推送失败（${result.notify.fails?.join('、')}）`}
+            : `${result.notify.deliveryUnknown ? '历史推送未确认' : '推送未完成'}${result.notify.fails?.length ? `（${result.notify.fails.join('、')}）` : ''}；${result.notify.error || '请检查飞书通知配置'}。质检结果和报告已保留。`}
         </div>
       )}
     </div>

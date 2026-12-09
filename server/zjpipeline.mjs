@@ -7,14 +7,15 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { updateZjTask, getZjTask } from './zjstore.mjs';
 import { resolveCompanyId } from './companyresolve.mjs';
-import { dlcSkillDir, pythonBin } from './skillpaths.mjs';
+import { pythonBin } from './skillpaths.mjs';
+import { dlcQuery } from './dlcquery.mjs';
+import { normalizeZjNotification } from './zjresult.mjs';
 import { buildScenario, runZjInspect, collectIssues } from './zjengine.mjs';
 import { pushZjTaskReportToGroup, loadZjConfig } from './zjnotify.mjs';
 import { exportBotBundle } from './sybundle.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ZJ_DIR = path.join(__dirname, '..', 'data', 'zj-tasks');
-const SANHUO = dlcSkillDir();
 const T_OUT = 'DataLakeCatalog.byai_bigdata.dwd_call_call_instance_sh_di';
 const T_IN_LOG = 'DataLakeCatalog.byai_bigdata.dwd_call_byrobotprod_inbound_instance_log_di';
 const T_IN_INST = 'DataLakeCatalog.byai_bigdata.dwd_call_inbound_instance_sh_di';
@@ -25,19 +26,6 @@ fs.mkdirSync(ZJ_DIR, { recursive: true });
 const log5 = (io, id, m) => io?.log?.(`[zj ${id}] ${m}`);
 
 // ---------------- DLC 取数（复用 data-sanhuo 口径） ----------------
-function dlcQuery(sql, tables) {
-  if (!SANHUO) throw new Error('DLC 取数执行器缺失，请部署 skills/qushu-xunjian');
-  const args = ['scripts/tencent_query.py', '--config', 'references/config.json',
-    '--operation', 'submit', '--credentials-keychain', '--sql', sql];
-  for (const t of tables) args.push('--authorized-table', t);
-  const r = spawnSync(pythonBin(), args, { cwd: SANHUO, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024, timeout: 10 * 60 * 1000 });
-  if (r.status !== 0) throw new Error(`DLC 取数失败：${(r.stderr || r.stdout || '').slice(0, 500)}`);
-  let d;
-  try { d = JSON.parse(r.stdout); } catch { throw new Error(`DLC 返回非 JSON：${(r.stdout || '').slice(0, 300)}`); }
-  if (!d.ok) throw new Error(`DLC 错误：${JSON.stringify(d).slice(0, 400)}`);
-  return d.rows || [];
-}
-
 // ---------------- 阶段：export（话术包导出 → bot/租户名兜底材料） ----------------
 // exportBotBundle(taskId, task, log) 产物固定在 data/sy-tasks/<taskId>/bundle
 async function stageExport(taskId, task, io) {
@@ -276,8 +264,8 @@ async function stageNotify(taskId, task, deliver, io) {
     return { skipped: true };
   }
   // 拉群推送：三火 + 三火的飞书cli + 任务提交人 → 群内发 Word 报告 + 摘要
-  const r = await pushZjTaskReportToGroup(task, deliver.days, { submitter: task.submitter });
-  const fails = r.fails ?? [];
+  const r = normalizeZjNotification(await pushZjTaskReportToGroup(task, deliver.days, { submitter: task.submitter }));
+  const fails = r.fails;
   log5(io, taskId, `notify: 拉群推送 ${r.sent ?? 0}/${Object.keys(deliver.days).length} 天${fails.length ? `，失败 ${fails.join(',')}` : ''}${r.chatId ? `，群 ${r.groupName}` : ''}`);
   return { ...r, fails, groupName: r.groupName, chatId: r.chatId, groupCreated: r.groupCreated };
 }
@@ -305,7 +293,7 @@ export async function runZjTask(taskId, task, io) {
     try {
       notify = await stageNotify(taskId, task, deliver, io);
     } catch (e) {
-      notify = { ok: false, fails: [], error: String(e.message || e).slice(0, 200) };
+      notify = { ok: false, fails: [], error: String(e.message || e).slice(0, 600) };
       log5(io, taskId, `notify: 推送失败（不影响质检结果）：${notify.error}`);
     }
     const result = {
@@ -313,7 +301,7 @@ export async function runZjTask(taskId, task, io) {
       days: Object.fromEntries(Object.entries(deliver.days).map(([d, v]) =>
         [d, { file: path.basename(v.file), summary: v.dayData.summary }])),
       issues: deliver.issues,
-      notify: { ok: notify.ok ?? false, sent: notify.sent ?? 0, fails: notify.fails ?? [], skipped: !!notify.skipped, chatId: notify.chatId, groupName: notify.groupName, groupCreated: !!notify.groupCreated, error: notify.error || '' },
+      notify: normalizeZjNotification(notify),
       durationMs: Date.now() - t0,
     };
     updateZjTask(taskId, {

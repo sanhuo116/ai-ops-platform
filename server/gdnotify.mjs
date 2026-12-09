@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const run = promisify(execFile);
+export const NOTIFICATION_APP_ID = 'cli_a941fd0dc7795bb3';
 // open_id 按飞书应用隔离；以下映射属于当前 lark-cli 应用 cli_a941fd0dc7795bb3。
 const RECEIVER_OPEN_ID = {
   '三火': 'ou_2211a3ea6935641be0780f7d109a86ef',
