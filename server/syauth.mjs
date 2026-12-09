@@ -3,7 +3,7 @@
 //  1. CDP 页签未找到/未登录 → 生成带 bot 链接的说明，请三火在 Chrome 打开并登录
 //  2. 页面出现滑块/安全验证 → 截图页签 → 发图片给三火
 //  3. 平台 API 要账密 → 发需求文本给三火
-// AICRM 应用按企业邮箱投递，不复用组织应用的 open_id。
+// 收件人经飞书 union_id 和企业邮箱核对，使用 AICRM 应用自己的 open_id。
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -11,30 +11,25 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const AICRM_APP = 'cli_aaea1b9ba8619be0';
-const SANHUO_EMAIL = 'sanhuo@byai.com';
+const SANHUO_AICRM_ID = 'ou_27b9a08bcfa93344db68eba0fdb2ae85';
 const QR_PAGE = 'http://spagent.indata.cc:5173/aiops/planet/qr';
 const LOG_DIR = path.join(os.homedir(), '.sy-auth-notify');
 const exec = promisify(execFile);
 
-async function runAicrm(args, opts = {}) {
+async function sendAicrm(args, opts = {}) {
   try {
-    const { stdout } = await exec('lark-cli', ['--profile', AICRM_APP, ...args, '--as', 'bot'], { timeout: 20000, ...opts });
+    const { stdout } = await exec('lark-cli', ['--profile', AICRM_APP, 'im', '+messages-send', '--as', 'bot',
+      '--user-id', SANHUO_AICRM_ID, ...args], { timeout: 20000, ...opts });
     const result = JSON.parse(stdout);
-    return result.ok && result.identity === 'bot' ? result.data : null;
+    const id = result.ok && result.identity === 'bot' && result.data?.message_id;
+    if (id) log('AICRM message_id=' + id);
+    return !!id;
   } catch (e) {
     let code = e.code;
     try { code = JSON.parse(e.stderr || e.stdout).error.code || code; } catch { }
     log(`AICRM 通知失败 code=${code}`);
-    return null;
+    return false;
   }
-}
-
-async function sendMessage(type, content) {
-  const result = await runAicrm(['api', 'POST', '/open-apis/im/v1/messages',
-    '--params', '{"receive_id_type":"email"}', '--data', JSON.stringify({
-      receive_id: SANHUO_EMAIL, msg_type: type, content: JSON.stringify(content),
-    })]);
-  return !!result?.message_id;
 }
 
 function log(msg) {
@@ -56,16 +51,14 @@ function shouldThrottle(key) {
 }
 
 export function notifySanhuoText(text) {
-  return sendMessage('text', { text: text.slice(0, 4000) });
+  return sendAicrm(['--text', text.slice(0, 4000)]);
 }
 
 async function notifyScreenshot(png) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-planet-wall-'));
   try {
     fs.writeFileSync(path.join(dir, 'wall.png'), Buffer.from(png, 'base64'), { mode: 0o600 });
-    const image = await runAicrm(['im', 'images', 'create', '--data', '{"image_type":"message"}',
-      '--file', 'wall.png'], { cwd: dir });
-    return !!image?.image_key && await sendMessage('image', { image_key: image.image_key });
+    return await sendAicrm(['--image', 'wall.png'], { cwd: dir });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 

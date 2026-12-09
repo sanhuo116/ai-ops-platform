@@ -46,7 +46,8 @@ export async function planetQrExchange(code) {
 // 让星球原页处理飞书 postMessage 和已登记的回调，扫码图像只随当前请求返回。
 async function launchChrome() {
   const { chromium } = await import('playwright-core');
-  return chromium.launch({ channel: 'chrome', headless: true, timeout: 15000 });
+  return chromium.launch({ channel: 'chrome', headless: true, timeout: 15000,
+    handleSIGTERM: false, handleSIGINT: false, handleSIGHUP: false });
 }
 
 export async function runPlanetQr(send, signal, {

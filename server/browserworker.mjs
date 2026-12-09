@@ -45,6 +45,7 @@ export function startBrowserWorker() {
       const { chromium } = await import('playwright-core');
       const context = await chromium.launchPersistentContext(profile, {
         channel: 'chrome', headless: true, timeout: 15000,
+        handleSIGTERM: false, handleSIGINT: false, handleSIGHUP: false,
         args: ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port],
       });
       worker = context;
