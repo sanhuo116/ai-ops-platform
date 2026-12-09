@@ -1743,7 +1743,7 @@ route('POST', /^\/api\/gd\/orders$/, async (m, body, q, req, headers) => {
     bot_id: String(fields.bot_id || '').trim(),
     period: String(fields.period || '').trim(),
     due_date: String(fields.due_date || '').trim(),
-    submitter: String(fields.submitter || '（未登录）').trim(),
+    submitter: String(req.user?.name || req.user?.email || '未知提交人').trim(),
   };
   // —— wiki 必填规则 ——
   if (!['话术制作', '话术巡检', '话术优化'].includes(order.type)) return bad('工单类型必填（话术制作/话术巡检/话术优化）');

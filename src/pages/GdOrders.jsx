@@ -1,15 +1,17 @@
 import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState } from 'react'
-import { Library, RefreshCw, Inbox, Clock, Loader2, CheckCircle2, XCircle, FileText, Download, Send } from 'lucide-react'
+import { RefreshCw, Inbox, Clock, Loader2, CheckCircle2, XCircle, Download, Send } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
+import { gdOrderStatus, gdCreatedAt } from '../gdOrderView.js'
 
 // 工单库：全部工单 + 状态展示 + 详情抽屉（附件下载 / 状态流转 / 完成通知）
 
 const STATUS = {
   submitted: { label: '已提交', cls: 'bg-secondary text-secondary-foreground', icon: Inbox },
   received: { label: '已接收', cls: 'bg-info-weak text-info-strong', icon: Clock },
-  processing: { label: '处理中', cls: 'bg-warning-weak text-warning-strong', icon: Loader2 },
-  done: { label: '已完成', cls: 'bg-success-weak text-success-strong', icon: CheckCircle2 },
+  processing: { label: '制作中', cls: 'bg-warning-weak text-warning-strong', icon: Loader2 },
+  done: { label: '完成', cls: 'bg-success-weak text-success-strong', icon: CheckCircle2 },
+  overdue: { label: '已逾期', cls: 'bg-destructive-weak text-destructive-strong', icon: Clock },
   rejected: { label: '已驳回', cls: 'bg-destructive-weak text-destructive-strong', icon: XCircle },
 }
 
@@ -30,7 +32,13 @@ export default function GdOrders() {
   const [sel, setSel] = useState(null)
   const [notifying, setNotifying] = useState(false)
   const [notice, setNotice] = useState('')
+  const [now, setNow] = useState(() => new Date())
   const [params] = useSearchParams()
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
 
   const load = async () => {
     setLoading(true)
@@ -79,16 +87,19 @@ export default function GdOrders() {
     finally { setNotifying(false) }
   }
 
-  const shown = filter ? rows.filter(r => r.status === filter) : rows
+  const shown = filter ? rows.filter(r => gdOrderStatus(r, now) === filter) : rows
   const counts = {}
-  for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1
+  for (const r of rows) {
+    const status = gdOrderStatus(r, now)
+    counts[status] = (counts[status] || 0) + 1
+  }
 
   return (
-    <div className="p-6 lg:p-8 max-w-6xl mx-auto space-y-5">
+    <div className="p-6 lg:p-8 max-w-[1800px] mx-auto space-y-5">
       <div className="page-header">
         <div className="eyebrow">Work Orders</div>
         <h1>工单库</h1>
-        <p className="sub">全部工单与状态流转；自动化任务完成后通知提交人与接收人</p>
+        <p className="sub">查看工单、制作进度与交付要求；点击工单编号查看详情，附件可直接下载</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -105,30 +116,46 @@ export default function GdOrders() {
         </button>
       </div>
 
-      <div className="card divide-y divide-border">
-        {loading && <div className="p-8 text-center text-sm text-muted-foreground">加载中…</div>}
-        {!loading && !shown.length && <div className="p-8 text-center text-sm text-muted-foreground">暂无工单</div>}
-        {shown.map(o => (
-          <button key={o.id} onClick={() => { setSel(o); setNotice('') }} className="w-full p-4 text-left hover:bg-secondary/40 transition">
-            <div className="flex items-center gap-3">
-              <span className="font-mono text-xs text-muted-foreground shrink-0">{o.id}</span>
-              <span className="font-medium text-sm">{o.type}</span>
-              <span className="text-xs text-muted-foreground">
-                {[o.media, o.version, o.engine].filter(Boolean).join(' · ')}
-              </span>
-              <span className="ml-auto"><StatusBadge s={o.status} /></span>
-            </div>
-            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
-              <span>接收人：{o.receiver}</span>
-              {o.bot_id && <span className="font-mono">bot {o.bot_id}</span>}
-              {o.period && <span>周期 {o.period}</span>}
-              {o.due_date && <span>交付 {o.due_date}</span>}
-              {o.attachments?.length > 0 && <span className="inline-flex items-center gap-0.5"><FileText size={11} /> {o.attachments.length} 附件</span>}
-              <span className="ml-auto">{o.created_at}</span>
-            </div>
-            {o.status_detail && <div className="mt-1 text-xs text-muted-foreground truncate">↳ {o.status_detail}</div>}
-          </button>
-        ))}
+      <div className="card overflow-x-auto">
+        <table className="w-full min-w-[1500px] text-sm text-left">
+          <caption className="sr-only">工单库</caption>
+          <thead className="bg-secondary/50 text-muted-foreground">
+            <tr>
+              {['工单编号', '创建人', '工单提交时间', '工单类型', '工单制作人', '工单状态', '租户id', '期望完成日期', '需求附件', '具体话术需求'].map(label => (
+                <th key={label} scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {loading && <tr><td colSpan={10} className="p-8 text-center text-muted-foreground">加载中…</td></tr>}
+            {!loading && !shown.length && <tr><td colSpan={10} className="p-8 text-center text-muted-foreground">暂无工单</td></tr>}
+            {!loading && shown.map(o => (
+              <tr key={o.id} className="align-top hover:bg-secondary/30 transition">
+                <td className="px-4 py-4">
+                  <button onClick={() => { setSel(o); setNotice('') }} className="font-mono text-xs text-primary hover:underline whitespace-nowrap" aria-label={`查看工单 ${o.id}`}>{o.id}</button>
+                </td>
+                <td className="px-4 py-4 whitespace-nowrap">{o.submitter && o.submitter !== '（未登录）' ? o.submitter : '未记录'}</td>
+                <td className="px-4 py-4 whitespace-nowrap text-xs text-muted-foreground">{gdCreatedAt(o.created_at)}</td>
+                <td className="px-4 py-4 whitespace-nowrap">
+                  <div>{[o.media, o.type].filter(Boolean).join('-')}</div>
+                  <div className="mt-1 text-xs text-muted-foreground">{[o.version, o.engine].filter(Boolean).join(' · ')}</div>
+                </td>
+                <td className="px-4 py-4 whitespace-nowrap">{o.receiver || '—'}</td>
+                <td className="px-4 py-4 whitespace-nowrap"><StatusBadge s={gdOrderStatus(o, now)} /></td>
+                <td className="px-4 py-4 font-mono text-xs break-all min-w-28">{o.tenant_id || '—'}</td>
+                <td className="px-4 py-4 whitespace-nowrap">{o.due_date || '—'}</td>
+                <td className="px-4 py-4 min-w-44 max-w-64">
+                  {o.attachments?.length ? <div className="space-y-2">{o.attachments.map((a, i) => (
+                    <a key={i} href={appPath(`/api/gd/orders/${o.id}/attachments/${i}`)} className="flex items-start gap-1 text-xs text-primary hover:underline">
+                      <Download size={12} className="shrink-0 mt-0.5" /><span className="break-all">{a.name}</span>
+                    </a>
+                  ))}</div> : <span className="text-muted-foreground">—</span>}
+                </td>
+                <td className="px-4 py-4 min-w-64 max-w-96 whitespace-pre-wrap break-words">{o.requirements || '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
 
       {sel && (
@@ -137,7 +164,7 @@ export default function GdOrders() {
             <div className="p-5 space-y-4">
               <div className="flex items-center gap-3">
                 <h2 className="text-lg font-semibold font-mono">{sel.id}</h2>
-                <StatusBadge s={sel.status} />
+                <StatusBadge s={gdOrderStatus(sel, now)} />
                 <button onClick={() => setSel(null)} className="ml-auto text-muted-foreground hover:text-foreground text-sm">关闭</button>
               </div>
               <div className="card p-4 space-y-1.5 text-sm">
@@ -188,8 +215,8 @@ export default function GdOrders() {
                   </div>
                 )}
                 <div className="flex gap-2 pt-1 border-t border-border mt-2">
-                  <span className="text-muted-foreground w-24 shrink-0">提交人</span><span>{sel.submitter || '—'}</span>
-                  <span className="ml-auto text-xs text-muted-foreground">{sel.created_at}</span>
+                  <span className="text-muted-foreground w-24 shrink-0">创建人</span><span>{sel.submitter && sel.submitter !== '（未登录）' ? sel.submitter : '未记录'}</span>
+                  <span className="ml-auto text-xs text-muted-foreground">{gdCreatedAt(sel.created_at)}</span>
                 </div>
                 {sel.status_detail && (
                   <div className="flex gap-2">
