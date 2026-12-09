@@ -1397,9 +1397,11 @@ import { createAoTask, updateAoTask, getAoTask, listAoTasks, createAoRegression,
 import { runAoTask, runAoRegression, AO_UPLOAD_DIR, AO_DIR } from './aorunner.mjs';
 import { listAoReports, addAoReport, getAoReport, deleteAoReport, generateAoReport } from './aoreports.mjs';
 import { checkLlmBot, checkLlmBotSync } from './botguard.mjs';
-import { planetQrAuthorizeUrl, planetSessionStatus, planetQrExchange } from './planetqr.mjs';
+import { planetQrAuthorizeUrl, planetSessionStatus, planetQrExchange, streamPlanetQr } from './planetqr.mjs';
 
 // ============ 星球扫码验证（飞书 SSO） ============
+route('POST', /^\/api\/planet\/qr\/stream$/, (_m, _b, _q, _req, _h, res) => streamPlanetQr(res));
+
 // 起始：返回本平台回调地址与飞书授权 URL（前端内嵌 QRLogin iframe 用）
 route('GET', /^\/api\/planet\/qr\/start$/, (m, _b, _q, req) => {
   const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost:8787';
@@ -1664,7 +1666,11 @@ route('POST', /^\/api\/ao\/regressions\/([\w-]+)\/retry$/, m => {
   return ok({ queued: true });
 });
 
-server.listen(PORT, '127.0.0.1', () => console.log(`[aiops] http://127.0.0.1:${PORT}${BASE}/`));
+import { startBrowserWorker } from './browserworker.mjs';
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`[aiops] http://127.0.0.1:${PORT}${BASE}/`);
+  startBrowserWorker();
+});
 
 // ============ 工单中心 ============
 import { createGdOrder, updateGdOrder, getGdOrder, listGdOrders } from './store.mjs';

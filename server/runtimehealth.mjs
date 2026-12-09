@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-const ORIGIN = 'https://sh.planet.byai.com';
-const SESSION_FILE = path.join(os.homedir(), '.local/share/byai-planet-cli/session.json');
+export const PLANET_ORIGIN = 'https://sh.planet.byai.com';
+export const PLANET_SESSION_FILE = path.join(os.homedir(), '.local/share/byai-planet-cli/session.json');
 
-export async function probePlanetSession({ sessionFile = SESSION_FILE, fetchImpl = fetch } = {}) {
+export async function probePlanetSession({ sessionFile = PLANET_SESSION_FILE, fetchImpl = fetch } = {}) {
   let session;
   try {
     if (fs.statSync(sessionFile).mode & 0o077) return { ok: false, kind: 'insecure_session', msg: '星球会话文件权限应为 600，请管理员修复', expiresAt: null };
@@ -14,14 +14,20 @@ export async function probePlanetSession({ sessionFile = SESSION_FILE, fetchImpl
   } catch {
     return { ok: false, kind: 'auth_required', msg: '星球会话不存在或不可读，请扫码登录', expiresAt: null };
   }
-  if (session.origin !== ORIGIN || !session.cookie) return { ok: false, kind: 'auth_required', msg: '星球会话配置无效，请扫码登录', expiresAt: null };
+  if (session.origin !== PLANET_ORIGIN || !session.cookie) return { ok: false, kind: 'auth_required', msg: '星球会话配置无效，请扫码登录', expiresAt: null };
+  const { userId, name, ...status } = await verifyPlanetCookie(session.cookie, fetchImpl);
+  return status.ok ? { ...status, savedAt: session.saved_at || null } : status;
+}
+
+export async function verifyPlanetCookie(cookie, fetchImpl = fetch) {
   try {
-    const response = await fetchImpl(`${ORIGIN}/bygw/apiUser/common/user/userrole`, {
-      headers: { Cookie: session.cookie, Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(8000),
+    const response = await fetchImpl(`${PLANET_ORIGIN}/bygw/apiUser/common/user/userrole`, {
+      headers: { Cookie: cookie, Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(8000),
     });
     const data = await response.json().catch(() => null);
-    const ok = response.ok && String(data?.code) === '200' && !!data?.data?.id;
-    if (ok) return { ok: true, kind: 'ready', msg: '星球 API 会话有效；服务端未提供到期时间', savedAt: session.saved_at || null, expiresAt: null };
+    const profile = data?.data?.id ? data.data : data?.result;
+    const ok = response.ok && String(data?.code) === '200' && data?.success !== false && !!profile?.id;
+    if (ok) return { ok: true, kind: 'ready', msg: '星球 API 会话有效；服务端未提供到期时间', userId: profile.id, name: profile.userName || profile.name || '', expiresAt: null };
     const auth = [301, 302, 303, 307, 308, 401, 403].includes(response.status)
       || /用户未登录|login|auth|expired/i.test(String(data?.resultMsg || data?.message || ''));
     return { ok: false, kind: auth ? 'auth_required' : 'probe_failed', msg: auth ? '星球会话已失效，请扫码登录' : '星球身份接口未通过验证，请稍后重试', expiresAt: null };
@@ -33,7 +39,7 @@ export async function probePlanetSession({ sessionFile = SESSION_FILE, fetchImpl
 let cachedSession = null, inflight = null;
 export async function checkPlanetSession() {
   let signature = '';
-  try { const s = fs.statSync(SESSION_FILE); signature = `${s.mtimeMs}:${s.size}:${s.mode}`; } catch { }
+  try { const s = fs.statSync(PLANET_SESSION_FILE); signature = `${s.mtimeMs}:${s.size}:${s.mode}`; } catch { }
   if (cachedSession?.signature === signature && Date.now() - cachedSession.at < 10000) return cachedSession.value;
   if (inflight?.signature === signature) return inflight.promise;
   const promise = probePlanetSession().then(value => {

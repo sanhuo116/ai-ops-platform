@@ -195,7 +195,7 @@ export async function runSyTask(taskId, task, io) {
     try { appendLog(taskId, 'FAILED: ' + msg); } catch { }
     // 认证类失败：给三火发具体需求（登录/账密）
     if (/AUTH_REQUIRED|未找到已登录|CDP 9222 不可达|登录态失效/.test(msg)) {
-      try { notifyCredentialRequest('星球平台重新登录（Chrome 打开 sh.planet.byai.com 完成飞书扫码）', `sy 任务 ${taskId}`); } catch { }
+      try { await notifyCredentialRequest('星球平台重新登录（工作台扫码入口 http://spagent.indata.cc:5173/aiops/planet/qr，自管 Chrome 请在对应浏览器登录）', `sy 任务 ${taskId}`); } catch { }
     }
   }
 }

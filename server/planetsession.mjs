@@ -6,17 +6,15 @@
 //       再校验；仍失败则给出明确人工登录指引（不阻塞任务，由调用方决定是否降级）。
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { planetScript } from './skillpaths.mjs';
-import { checkPlanetSession } from './runtimehealth.mjs';
+import { checkPlanetSession, verifyPlanetCookie, PLANET_ORIGIN as ORIGIN, PLANET_SESSION_FILE } from './runtimehealth.mjs';
 
-const HOME = os.homedir();
-export const PLANET_STATE = path.join(HOME, '.local/share/byai-planet-cli/session.json');
+export const PLANET_STATE = PLANET_SESSION_FILE;
 // 技能脚本位置：按优先级探测（与 aorunner 的 VO_AGENT_SKILL_DIR 保持一致）
 const PLANET_PY = planetScript();
 export { PLANET_PY };
 const CDP = `http://127.0.0.1:${process.env.CDP_PORT || 9222}`;
-const ORIGIN = 'https://sh.planet.byai.com';
 
 // 直接验证账号身份，不依赖某个固定 bot 或 Chrome 页签，且不阻塞 HTTP 进程。
 export async function planetSessionAlive() {
@@ -66,14 +64,18 @@ async function cookiesFromChrome() {
   } finally { try { ws.close(); } catch { } }
 }
 
-// 用 Chrome cookie 覆盖 session.json
-function writeSession(cookie) {
-  const dir = path.dirname(PLANET_STATE);
-  fs.mkdirSync(dir, { recursive: true });
-  let cur = { origin: ORIGIN };
-  try { cur = { ...JSON.parse(fs.readFileSync(PLANET_STATE, 'utf8')), origin: ORIGIN }; } catch { }
-  cur.cookie = cookie;
-  fs.writeFileSync(PLANET_STATE, JSON.stringify(cur, null, 1), { mode: 0o600 });
+// 先验证即将保存的同一份 cookie，再以原子替换提交，旧会话在失败时仍可使用。
+export function savePlanetSession(cookie, userId, source, sessionFile = PLANET_STATE) {
+  const dir = path.dirname(sessionFile);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const temp = path.join(dir, `.session-${randomUUID()}.tmp`);
+  try {
+    fs.writeFileSync(temp, JSON.stringify({ origin: ORIGIN, cookie, user_id: userId,
+      saved_via: source, saved_at: new Date().toISOString() }), { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temp, sessionFile);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
 }
 
 // 主入口：确保会话可用（自愈）。返回 {ok, repaired, reason, detail}
@@ -95,11 +97,10 @@ export async function ensurePlanetSession({ log = () => { }, force = false } = {
     return { ok: false, repaired: false, reason, hint: '请在 Chrome 打开并登录 sh.planet.byai.com，然后重试' };
   }
   log(`已从标签页提取 cookie（${ck.names.join(',')}）`);
-  writeSession(ck.cookie);
-  const st2 = await planetSessionAlive();
-  if (st2.ok) { log('星球会话已修复'); return { ok: true, repaired: true, cookieNames: ck.names }; }
-  log(`写入后仍不可用：${st2.reason}`);
-  return { ok: false, repaired: false, reason: st2.reason, hint: '提取的 cookie 已过期：请在 Chrome 重新登录星球后重试' };
+  const st2 = await verifyPlanetCookie(ck.cookie);
+  if (st2.ok) { savePlanetSession(ck.cookie, st2.userId, 'chrome-repair'); log('星球会话已修复'); return { ok: true, repaired: true, cookieNames: ck.names }; }
+  log(`会话校验失败：${st2.msg}`);
+  return { ok: false, repaired: false, reason: st2.msg, hint: '提取的 cookie 已过期：请在 Chrome 重新登录星球后重试' };
 }
 
 // planet.py 输出里判断是否会话过期类错误

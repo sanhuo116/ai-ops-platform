@@ -144,10 +144,10 @@ npm start         # 启动本机后端，部署入口见下文 Nginx 部署与�
 
 ## 星球扫码验证（飞书 SSO 页面内托管）
 
-- 页面 `/planet/qr`：与星球登录页同款机制——内嵌飞书 QRLogin 二维码（client_id `cli_a6f7d833b67c5013`），**飞书 App 扫码后直接在页面上完成验证**。
-- 流程：扫码 → 飞书 passport 授权 → 重定向回平台 `/planet/qr/callback?code=xxx` → 后端代理调星球 `/apiUser/common/feiShu/login` 换会话 cookie → 校验身份后写入本机星球 CLI 会话（`~/.local/share/byai-planet-cli/session.json`，600 权限）→ 页面轮询 `/api/planet/qr/status` 自动确认。
-- 任务失败信息含 `AUTH_REQUIRED/会话过期/登录` 时，详情页错误区显示「扫码验证星球会话 →」入口；Agent自动优化与 Agent质检链路通用。
-- 兜底：若平台回调域名不在星球飞书应用白名单导致扫码后未跳转，页面提供「手动粘贴回调链接」兑换入口（`/api/planet/qr/exchange`）。
+- 登录工作台后打开 `/aiops/planet/qr`。已有有效星球会话时直接显示验证结果。需要扫码时，后端通过项目依赖 `playwright-core` 启动独立的无头 Google Chrome，打开星球原始登录页，将飞书二维码实时返回当前页面。服务主机需要安装 Google Chrome。
+- 用飞书扫码确认后，星球原页处理 SSO 回调。后端使用准备保存的 Cookie 请求星球身份接口，校验成功后以 0600 权限原子替换 `~/.local/share/byai-planet-cli/session.json`。可返回任务页重试。关闭页面、刷新或二维码过期会释放本次扫码浏览器。
+- 扫码无需常驻 CDP 9222。生产服务用 Playwright 启动专用 Chrome（仅监听 127.0.0.1，配置目录 data/runtime/chrome），兼容使用 9222 的旧任务。端口已占用时沿用原进程。成功扫码后同步星球登录到项目自有浏览器；其他后台仍需各自登录。可设 AIOPS_BROWSER_WORKER=0 使用自行管理的浏览器。原有本机 Chrome 修复和手动粘贴回调链接入口保留。
+- 星球浏览器任务的登录告警使用与 GovAide 相同的 AICRM 应用 `cli_aaea1b9ba8619be0`，以机器人身份按企业邮箱投递给三火。服务账号需在 lark-cli 中配置此应用。扫码页面直接展示二维码。
 
 ## 相似问泛化（xiangshiwen-fanhua 平台化）
 
