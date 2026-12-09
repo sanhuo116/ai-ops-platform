@@ -2,6 +2,9 @@
 node_modules/
 dist/
 .npm-cache/
+.uv-cache/
+__pycache__/
+*.pyc
 
 # 运行时数据（含真实通话记录与个人敏感信息，严禁入库）
 data/

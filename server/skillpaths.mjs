@@ -1,6 +1,6 @@
 // skillpaths.mjs —— 技能包可移植路径解析
 // 优先级：env 显式指定 > 仓库内置 skills/ > ~/.codex/skills > ~/.agents/skills
-// 用途：新机器部署时仓库自带技能即可用；本机装有新版技能时优先用本机的（保持热更）
+// 本机新版技能可通过 AIOPS_SKILLS_DIR 显式覆盖。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(__dirname, '..');
 
 export const REPO = REPO_ROOT;
+
+// 报告/取数运行时优先使用项目独立环境，兼容旧 LaunchAgent 的 DSH_PYTHON。
+export function pythonBin() {
+  const local = path.join(REPO_ROOT, 'data', 'runtime', 'venv',
+    process.platform === 'win32' ? 'Scripts' : 'bin',
+    process.platform === 'win32' ? 'python.exe' : 'python');
+  return process.env.AIOPS_PYTHON || (fs.existsSync(local) ? local : process.env.DSH_PYTHON || 'python3');
+}
+
+export function dlcSkillDir() {
+  return skillDir('data-sanhuo') || skillDir('qushu-xunjian');
+}
 
 // 单个技能目录解析：返回存在的第一个候选
 export function skillDir(name) {

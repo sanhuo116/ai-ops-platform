@@ -1,29 +1,52 @@
-// gdnotify.mjs —— 工单飞书通知（工单创建→通知接收人；自动任务完成→通知提交人+接收人）
-import { spawnSync } from 'node:child_process';
+// 工单飞书通知：固定机器人身份，保留发送回执与错误。
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 
-// 接收人 → 飞书 open_id（已知映射；未知则退回三火并注明原接收人）
+const run = promisify(execFile);
+// open_id 按飞书应用隔离；以下映射属于当前 lark-cli 应用 cli_a941fd0dc7795bb3。
 const RECEIVER_OPEN_ID = {
-  '三火': 'ou_b2854c04f3ebf73a70e3ac0128a3fdb4',
-  '吉米': 'ou_198dc914dcac8e6359764521bae0101c',
+  '三火': 'ou_2211a3ea6935641be0780f7d109a86ef',
+  '吉米': 'ou_c20dcd86bb123fb8c2dfd85856b80033',
 };
-const FALLBACK = 'ou_b2854c04f3ebf73a70e3ac0128a3fdb4';
-
 export function resolveReceiverOpenId(name) {
-  const n = String(name || '').trim();
-  if (RECEIVER_OPEN_ID[n]) return { openId: RECEIVER_OPEN_ID[n], fallback: false };
-  return { openId: FALLBACK, fallback: true };
+  return { openId: RECEIVER_OPEN_ID[String(name || '').trim()] || null, fallback: false };
 }
 
-function sendText(openId, text) {
+export function parseDelivery(stdout, stderr, exitCode = 0) {
+  let payload;
+  try { payload = JSON.parse(exitCode === 0 ? stdout : stderr); } catch { }
+  const messageId = payload?.data?.message_id || payload?.data?.message?.message_id;
+  if (exitCode === 0 && payload?.ok === true && messageId) {
+    return { ok: true, messageId, sentAt: new Date().toISOString() };
+  }
+  const code = payload?.error?.code || null;
+  const reason = String(payload?.error?.message || '飞书未返回成功发送回执').slice(0, 500);
+  const messages = {
+    230013: '飞书机器人对接收人不可用，请在应用后台将接收人加入可用范围并发布应用',
+    99992361: '接收人的飞书身份与当前应用不匹配，请更新身份配置',
+  };
+  return { ok: false, error: messages[code] || reason, code, reason };
+}
+
+async function send(args, options = {}) {
   try {
-    const r = spawnSync('lark-cli', ['im', '+messages-send', '--user-id', openId, '--text', String(text).slice(0, 4000)],
-      { encoding: 'utf8', timeout: 120000 });
-    try { return !!JSON.parse(r.stdout || '{}').ok; } catch { return r.status === 0; }
-  } catch { return false; }
+    const r = await run('lark-cli', ['im', '+messages-send', '--as', 'bot', '--format', 'json', ...args], {
+      encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024,
+      env: { ...process.env, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' }, ...options,
+    });
+    return parseDelivery(r.stdout, r.stderr);
+  } catch (e) {
+    const result = parseDelivery(e.stdout, e.stderr, e.code || 1);
+    if (!result.code && !e.stderr) result.error = e.killed ? '飞书发送超时，请检查通知状态后重试' : '飞书命令执行失败，请检查 lark-cli 配置';
+    return result;
+  }
 }
 
+export function sendText(openId, text, key) {
+  return send(['--user-id', openId, '--text', String(text).slice(0, 4000), ...(key ? ['--idempotency-key', key] : [])]);
+}
 const TYPE_LABEL = { '话术制作': '话术制作', '话术巡检': '话术巡检', '话术优化': '话术优化' };
 // 工单状态：完成 / 制作中 / 已逾期（逾期由期望完成日期推导，见 deriveStatus）
 const STATUS_LABEL = { done: '完成', processing: '制作中', overdue: '已逾期' };
@@ -42,9 +65,7 @@ export function deriveStatus(order) {
 }
 
 export function orderSummary(order) {
-  const L = [];
-  L.push(`🧾 工单 ${order.id}`);
-  L.push(`类型：${TYPE_LABEL[order.type] || order.type}`);
+  const L = [`🧾 工单 ${order.id}`, `类型：${TYPE_LABEL[order.type] || order.type}`];
   if (order.media) L.push(`形态：${order.media}`);
   if (order.version) L.push(`版本：${order.version}`);
   if (order.engine) L.push(`引擎：${order.engine}`);
@@ -59,48 +80,34 @@ export function orderSummary(order) {
   L.push(`提交人：${order.submitter || '（未记录）'}`);
   L.push(`状态：${STATUS_LABEL[order.status] || order.status}${order.status_detail ? ` · ${order.status_detail}` : ''}`);
   L.push(`提交时间：${order.created_at}`);
+  L.push(`查看工单：http://spagent.indata.cc:5173/aiops/gd/orders?order=${encodeURIComponent(order.id)}`);
   return L.join('\n');
 }
 
-// 工单创建 → 通知接收人（含全部信息）；若有自动化衔接，也附上一句
-export function notifyOrderCreated(order, autoInfo) {
-  const { openId, fallback } = resolveReceiverOpenId(order.receiver);
-  const head = [
-    `📥 新工单待处理`,
-    fallback ? `（注意：接收人「${order.receiver}」未配置飞书映射，转发给三火）` : '',
-    autoInfo ? `已自动创建任务：${autoInfo}` : '（本工单无自动衔接，需人工处理）',
-    '',
-  ].filter(Boolean).join('\n');
-  const text = head + orderSummary(order);
-  const ok = sendText(openId, text);
-  // 附件逐个发送（lark-cli --file 不接受绝对路径 → cd 到目录只传文件名）
-  for (const a of (order.attachments || []).slice(0, 10)) {
-    try {
-      if (!a.path || !fs.existsSync(a.path)) continue;
-      const r = spawnSync('lark-cli', ['im', '+messages-send', '--user-id', openId, '--file', path.basename(a.path)],
-        { cwd: path.dirname(a.path), encoding: 'utf8', timeout: 180000 });
-      let sent = false;
-      try { sent = !!JSON.parse(r.stdout || '{}').ok; } catch { sent = r.status === 0; }
-      if (!sent) sendText(openId, `📎 材料发送失败：${a.name}（可在平台工单详情下载）`);
-    } catch { }
+export async function notifyOrderCreated(order, autoInfo, sender = sendText) {
+  const { openId } = resolveReceiverOpenId(order.receiver);
+  if (!openId) return { ok: false, error: `接收人「${order.receiver}」尚未配置飞书身份，请联系管理员` };
+  const head = ['📥 新工单待处理', autoInfo ? `自动任务：${autoInfo}` : '本工单需人工处理', ''].join('\n');
+  return { ...await sender(openId, head + orderSummary(order), `gd-new-${order.id}`), receiver: order.receiver, openId };
+}
+
+// 主通知成功后异步发送附件；附件失败可通过工单链接下载。
+export async function notifyOrderAttachments(order) {
+  const { openId } = resolveReceiverOpenId(order.receiver);
+  if (!openId) return;
+  for (const [i, a] of (order.attachments || []).slice(0, 10).entries()) {
+    if (!a.path || !fs.existsSync(a.path)) continue;
+    const r = await send(['--user-id', openId, '--file', path.basename(a.path), '--idempotency-key', `gd-file-${order.id}-${i}`], { cwd: path.dirname(a.path), timeout: 60000 });
+    if (!r.ok) console.error(`[gdnotify] ${order.id} attachment ${i}: ${r.error}`);
   }
-  return ok;
 }
 
-// 自动任务完成 → 通知提交人 + 接收人
-export function notifyOrderDone(order, extra = '') {
-  const text = [
-    `✅ 工单已完成 ${order.id}`,
-    extra,
-    '',
-    orderSummary(order),
-  ].filter(Boolean).join('\n');
-  const targets = new Set();
-  targets.add(resolveReceiverOpenId(order.receiver).openId);
-  if (order.submitter_open_id) targets.add(order.submitter_open_id);
-  let ok = false;
-  for (const t of targets) ok = sendText(t, text) || ok;
-  return ok;
+export async function notifyOrderDone(order, extra = '') {
+  const { openId } = resolveReceiverOpenId(order.receiver);
+  if (!openId) return false;
+  const text = ['✅ 工单已完成 ' + order.id, extra, '', orderSummary(order)].filter(Boolean).join('\n');
+  const targets = new Set([openId, order.submitter_open_id].filter(Boolean));
+  const results = await Promise.all([...targets].map(t => sendText(t, text)));
+  return results.every(r => r.ok);
 }
-
-export { sendText, STATUS_LABEL, TYPE_LABEL };
+export { STATUS_LABEL, TYPE_LABEL };

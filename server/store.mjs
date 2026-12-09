@@ -429,17 +429,16 @@ db.exec(`CREATE TABLE IF NOT EXISTS gd_orders (
 );
 CREATE INDEX IF NOT EXISTS idx_gd_orders_status ON gd_orders(status);
 `);
-// 视图调整：新增 标题 / 租户名称 列（旧库平滑迁移）
-for (const [col, ddl] of [['title', 'TEXT'], ['tenant_name', 'TEXT']]) {
-  try { db.exec(`ALTER TABLE gd_orders ADD COLUMN ${col} ${ddl}`); } catch { /* 已存在 */ }
+if (!db.prepare('PRAGMA table_info(gd_orders)').all().some(c => c.name === 'notification')) {
+  db.exec('ALTER TABLE gd_orders ADD COLUMN notification TEXT');
 }
 
 export function createGdOrder(id, fields) {
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
   const ser = v => (v === undefined || v === null) ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
-  db.prepare(`INSERT INTO gd_orders (id,title,tenant_name,type,media,version,engine,receiver,requirements,attachments,tenant_id,bot_id,period,due_date,auto_task,status,status_detail,submitter,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(id, ser(fields.title), ser(fields.tenant_name), ser(fields.type), ser(fields.media), ser(fields.version), ser(fields.engine), ser(fields.receiver),
+  db.prepare(`INSERT INTO gd_orders (id,type,media,version,engine,receiver,requirements,attachments,tenant_id,bot_id,period,due_date,auto_task,status,status_detail,submitter,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, ser(fields.type), ser(fields.media), ser(fields.version), ser(fields.engine), ser(fields.receiver),
       ser(fields.requirements), ser(fields.attachments ?? '[]'), ser(fields.tenant_id), ser(fields.bot_id),
       ser(fields.period), ser(fields.due_date), ser(fields.auto_task), fields.status || 'submitted',
       ser(fields.status_detail), ser(fields.submitter), now, now);
@@ -447,7 +446,7 @@ export function createGdOrder(id, fields) {
 }
 
 export function updateGdOrder(id, patch) {
-  const allowed = ['title','tenant_name','type','media','version','engine','receiver','requirements','attachments','tenant_id','bot_id','period','due_date','auto_task','status','status_detail'];
+  const allowed = ['type','media','version','engine','receiver','requirements','attachments','tenant_id','bot_id','period','due_date','auto_task','status','status_detail','notification'];
   const sets = [], vals = [];
   for (const k of allowed) {
     if (patch[k] !== undefined) { sets.push(`${k}=?`); vals.push(typeof patch[k] === 'object' ? JSON.stringify(patch[k]) : patch[k]); }
@@ -461,7 +460,7 @@ export function updateGdOrder(id, patch) {
 
 export function getGdOrder(id) {
   const r = db.prepare('SELECT * FROM gd_orders WHERE id=?').get(id);
-  if (r) { r.attachments = JSON.parse(r.attachments || '[]'); try { r.auto_task = JSON.parse(r.auto_task || 'null'); } catch { r.auto_task = null; } }
+  if (r) { r.attachments = JSON.parse(r.attachments || '[]'); try { r.auto_task = JSON.parse(r.auto_task || 'null'); } catch { r.auto_task = null; } r.notification = JSON.parse(r.notification || 'null'); }
   return r;
 }
 
@@ -474,6 +473,6 @@ export function listGdOrders({ status, type, limit = 200 } = {}) {
   sql += ' ORDER BY created_at DESC LIMIT ?';
   vals.push(Math.min(500, Number(limit) || 200));
   const rows = db.prepare(sql).all(...vals);
-  for (const r of rows) { r.attachments = JSON.parse(r.attachments || '[]'); try { r.auto_task = JSON.parse(r.auto_task || 'null'); } catch { r.auto_task = null; } }
+  for (const r of rows) { r.attachments = JSON.parse(r.attachments || '[]'); try { r.auto_task = JSON.parse(r.auto_task || 'null'); } catch { r.auto_task = null; } r.notification = JSON.parse(r.notification || 'null'); }
   return rows;
 }

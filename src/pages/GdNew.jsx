@@ -83,7 +83,9 @@ export default function GdNew() {
             <CheckCircle2 size={20} /> 工单已提交：{done.order?.title || done.id}
           </div>
           <div className="text-sm text-muted-foreground">
-            已通过飞书通知接收人「{done.order?.receiver}」。
+            {done.notification?.status === 'sent'
+              ? `已通过飞书通知接收人「${done.order?.receiver}」。`
+              : `工单已保存，飞书通知未送达：${done.notification?.error || '暂无发送回执'}。可在工单详情补发。`}
           </div>
           {done.auto && (
             <div className={`rounded-lg border p-3 text-sm ${done.auto.taskId ? 'border-success/40 bg-success-weak text-success-strong' : 'border-warning-strong/40 bg-warning-weak text-warning-strong'}`}>
