@@ -1,12 +1,19 @@
 import React, { useEffect, useState } from 'react'
 import { apiFetch, appPath } from '../platform.js'
-import { GD_OPERATIONS, GD_STATUS_LABELS, inheritOperation, inheritPlan } from '../gdOperationSpec.js'
+import { GD_OPERATIONS, GD_STATUS_LABELS, inheritPlan } from '../gdOperationSpec.js'
+import { understandingPoints, selectOperation, confirmProposedPlan } from '../gdConfirmation.js'
 const inputClass='w-full rounded-lg border border-border bg-background px-3 py-2 text-sm disabled:opacity-70'
 const buttonClass='rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50'
 const primaryClass='rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50'
 const values={fetch:'平台取数',upload:'上传记录',outbound:'外呼',inbound:'呼入',called:'已外呼',draft:'未外呼',branch:'分支',question:'知识库',wenlv:'文旅',ranqi:'燃气',yiyuan:'医院',shebao:'社保',fanzha:'反诈',yibao:'医保',xinfang:'信访',yunyingshang:'运营商',yinhang:'银行',other:'其他','saas-general':'语音SaaS通用','text-project':'文本项目','hangzhou-shebao':'杭州社保','yuhang-shebao':'余杭社保'}
 const jobLabels={waiting:'等待依赖或排队',dispatching:'派发中',running:'执行中',manual:'待人工制作',done:'已完成',failed:'失败'}
 const arrayValue=v=>{if(Array.isArray(v))return v;try{const a=JSON.parse(v||'[]');return Array.isArray(a)?a:[]}catch{return []}}
+export function HighlightedText({text,order}){
+ const keys=[order.tenant_name,order.tenant_id,order.bot_id,order.due_date,...Object.values(GD_OPERATIONS).map(o=>o.label)].filter(Boolean).map(String).sort((a,b)=>b.length-a.length)
+ const escaped=keys.map(key=>key.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))
+ if(!escaped.length)return text
+ return String(text).split(new RegExp(`(${escaped.join('|')})`,'g')).map((part,i)=>keys.includes(part)?<strong key={i} className="rounded bg-primary/10 px-1 font-semibold text-primary">{part}</strong>:part)
+}
 function OperationField({f,op,order,disabled,change,operations}){
  const value=op.params[f.key]??''
  let control
@@ -21,7 +28,7 @@ function OperationField({f,op,order,disabled,change,operations}){
   control=<div className="space-y-2">{rows.map((r,i)=><div className="grid sm:grid-cols-2 gap-2 border border-border p-3 rounded-lg" key={i}>{[['name','规则名称'],['pattern','触发正则'],['denyPattern','排除正则'],['score','扣分分值']].map(([key,label])=><input key={key} className={inputClass} disabled={disabled} value={r[key]??''} placeholder={label} aria-label={label} onChange={e=>setRows(rows.map((x,j)=>j===i?{...x,[key]:e.target.value}:x))}/>)}{!disabled&&<button className={buttonClass} onClick={()=>setRows(rows.filter((_,j)=>j!==i))}>移除规则</button>}</div>)}{!disabled&&<button className={buttonClass} onClick={()=>setRows([...rows,{name:'',pattern:'',score:25,level:'扣分'}])}>添加自定义规则</button>}</div>
  }else if(f.key==='botId'){
   const ref=typeof value==='string'&&value.startsWith('@'),demos=operations.filter(o=>o.selected&&o.kind==='prompt'&&o.id!==op.id)
-  control=<div className="space-y-2">{demos.length>0&&<select className={inputClass} disabled={disabled} value={ref?value:''} onChange={e=>change('botId',e.target.value)}><option value="">使用已有bot，填写编号</option>{demos.map((o,i)=><option key={o.id} value={`@${o.id}.botId`}>使用prompt制作{i+1}生成的新bot（请同时勾选下方依赖）</option>)}</select>}{!ref&&<input className={inputClass} disabled={disabled} value={value} placeholder="填写botID" onChange={e=>change(f.key,e.target.value)}/>}</div>
+  control=<div className="space-y-2">{demos.length>0&&<select className={inputClass} disabled={disabled} value={ref?value:''} onChange={e=>change('botId',e.target.value)}><option value="">使用已有bot，填写编号</option>{demos.map((o,i)=><option key={o.id} value={`@${o.id}.botId`}>使用prompt制作{i+1}生成的新bot（系统安排执行顺序）</option>)}</select>}{!ref&&<input className={inputClass} disabled={disabled} value={value} placeholder="填写botID" onChange={e=>change(f.key,e.target.value)}/>}</div>
  }else if(f.type==='textarea')control=<textarea aria-label={`${op.id}-${f.label}`} rows={4} className={inputClass} disabled={disabled} value={typeof value==='object'?JSON.stringify(value,null,2):value} onChange={e=>change(f.key,e.target.value)}/>
  else if(f.type==='select')control=<select className={inputClass} disabled={disabled} value={value} onChange={e=>change(f.key,e.target.value)}><option value="">请选择</option>{f.options.map(v=><option key={v} value={v}>{values[v]||v}</option>)}</select>
  else if(f.type==='file')control=<select className={inputClass} disabled={disabled} value={value} onChange={e=>change(f.key,e.target.value)}><option value="">未选择</option>{order.attachments.map((a,i)=><option key={i} value={i}>{a.name}</option>)}</select>
@@ -31,18 +38,25 @@ function OperationField({f,op,order,disabled,change,operations}){
 export default function GdWorkflow({order,onChange,user}){
  const w=order.workflow, fingerprint=JSON.stringify(w.plan)
  const hydrate=plan=>w.confirmed_revision?plan:inheritPlan(plan,order)
- const [draft,setDraft]=useState(()=>hydrate(w.plan)),[base,setBase]=useState({}),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[addKind,setAddKind]=useState(''),[detail,setDetail]=useState(''),[identity,setIdentity]=useState('')
- useEffect(()=>{setDraft(hydrate(w.plan));setBase(Object.fromEntries(['receiver','due_date','requirements','remarks','tenant_name','tenant_id','bot_id','period'].map(k=>[k,order[k]||''])));setDirty(false)},[fingerprint,w.revision])
+ const initialBase=()=>Object.fromEntries(['receiver','due_date','requirements','remarks','tenant_name','tenant_id','bot_id','period'].map(k=>[k,order[k]||'']))
+ const [draft,setDraft]=useState(()=>hydrate(w.plan)),[base,setBase]=useState(initialBase),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[detail,setDetail]=useState(''),[identity,setIdentity]=useState('')
+ useEffect(()=>{setDraft(hydrate(w.plan));setBase(Object.fromEntries(['receiver','due_date','requirements','remarks','tenant_name','tenant_id','bot_id','period'].map(k=>[k,order[k]||''])));setDirty(false)},[order.id,fingerprint,w.revision])
  const owner=user?.id&&w.submitter_id===`account:${user.id}`,receiver=user?.name===order.receiver
  const editable=owner&&['needs_info','awaiting_scope'].includes(order.status)
  const update=plan=>{setDraft(plan);setDirty(true)}
  const patchOp=(id,patch)=>update({...draft,operations:draft.operations.map(o=>o.id===id?{...o,...patch}:o)})
+ async function send(suffix,body,method='POST'){
+  const r=await apiFetch(`/api/gd/orders/${order.id}/${suffix}`,{method,headers:body instanceof FormData?{}:{'Content-Type':'application/json'},body:body instanceof FormData?body:JSON.stringify(body||{})});const d=await r.json();if(!r.ok)throw Error(d.error||'操作失败');onChange(d);return d
+ }
  async function request(suffix,body,method='POST'){
   setBusy(true);setMessage('')
-  try{const r=await apiFetch(`/api/gd/orders/${order.id}/${suffix}`,{method,headers:body instanceof FormData?{}:{'Content-Type':'application/json'},body:body instanceof FormData?body:JSON.stringify(body||{})});const d=await r.json();if(!r.ok)throw Error(d.error||'操作失败');onChange(d);return d}catch(e){setMessage(e.message)}finally{setBusy(false)}
+  try{return await send(suffix,body,method)}catch(e){setMessage(e.message)}finally{setBusy(false)}
  }
  const save=()=>request('plan',{revision:w.revision,plan:draft,order:base},'PUT')
- const add=()=>{if(!addKind)return;update({...draft,operations:[...draft.operations,inheritOperation({id:`op${Date.now()}`,kind:addKind,selected:false,reason:'提交人补充操作',dependsOn:[],params:{}},{...order,...base})]});setAddKind('')}
+ async function confirmAndDispatch(){
+  setBusy(true);setMessage('')
+  try{await confirmProposedPlan({dirty,order,save:()=>send('plan',{revision:w.revision,plan:draft,order:base},'PUT'),confirm:revision=>send('confirm',{revision})})}catch(e){setMessage(e.message)}finally{setBusy(false)}
+ }
  const changeBase=(key,value)=>{const before={...order,...base},next={...before,[key]:value};setBase({...base,[key]:value});setDraft(inheritPlan(draft,next,before));setDirty(true)}
  const blocked=busy||dirty
  return <div className="space-y-5">
@@ -51,31 +65,35 @@ export default function GdWorkflow({order,onChange,user}){
    <p>确认范围后派单执行 → 接收人检查交付 → 提交人最终验收</p>
    <p className="text-muted-foreground">方案版本 {w.revision}{w.confirmed_revision?` · 已确认版本 ${w.confirmed_revision}`:''}</p>
   </div>
-  <section className="card p-4 space-y-3">
-   <h3 className="font-semibold">需求理解</h3>
-   {editable&&<p className="text-xs text-muted-foreground">已录入的租户、bot、周期、需求和可识别材料会带入操作清单；各操作可单独调整。</p>}
-   {editable?<textarea aria-label="需求理解" className={inputClass} rows={3} value={draft.summary} onChange={e=>update({...draft,summary:e.target.value})}/>:<p className="whitespace-pre-wrap text-sm">{draft.summary}</p>}
-   {draft.analysisError&&<p className="text-sm text-destructive">{draft.analysisError}</p>}
-   {draft.materials?.map(a=><div key={a.index} className="text-xs"><span>附件 {a.index}：{a.name}</span>{a.error&&<span className="block text-warning-strong">{a.error}</span>}</div>)}
-   {editable&&<div className="grid sm:grid-cols-2 gap-3">{[['receiver','接收人'],['due_date','期望交付日期'],['tenant_name','租户名称'],['tenant_id','租户ID'],['bot_id','botID'],['period','需求周期'],['requirements','需求与交付要求'],['remarks','备注']].map(([k,label])=><label key={k} className="text-sm space-y-1 block"><span>{label}</span>{k==='receiver'?<select className={inputClass} value={base[k]||''} onChange={e=>{changeBase(k,e.target.value)}}><option value="">请选择</option><option>三火</option><option>吉米</option></select>:<input className={inputClass} type={k==='due_date'?'date':'text'} value={base[k]||''} onChange={e=>{setBase({...base,[k]:e.target.value});setDirty(true)}}/>}</label>)}</div>}
-  </section>
-  <section className="space-y-3">
-   <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">操作清单（{draft.operations.filter(o=>o.selected).length} 项已选择）</h3>{editable&&<div className="flex gap-2"><select aria-label="添加操作类型" className={inputClass} value={addKind} onChange={e=>setAddKind(e.target.value)}><option value="">添加其他操作</option>{Object.entries(GD_OPERATIONS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select><button className={buttonClass} disabled={busy||!addKind} onClick={add}>添加</button></div>}</div>
+  {editable&&<section className="card p-4 space-y-3">
+   <h3 className="font-semibold">工单信息</h3>
+   <p className="text-xs text-muted-foreground">已录入信息会直接带入下方建议操作；需求有变化时，保存后重新分析即可更新操作清单。</p>
+   {editable&&<div className="grid sm:grid-cols-2 gap-3">{[['receiver','接收人'],['due_date','期望交付日期'],['tenant_name','租户名称'],['tenant_id','租户ID'],['bot_id','botID'],['period','需求周期'],['requirements','需求与交付要求'],['remarks','备注']].map(([k,label])=><label key={k} className="text-sm space-y-1 block"><span>{label}</span>{k==='receiver'?<select disabled={busy} className={inputClass} value={base[k]||''} onChange={e=>{changeBase(k,e.target.value)}}><option value="">请选择</option><option>三火</option><option>吉米</option></select>:<input disabled={busy} className={inputClass} type={k==='due_date'?'date':'text'} value={base[k]||''} onChange={e=>changeBase(k,e.target.value)}/>}</label>)}</div>}
+  </section>}
+  <section className="card p-4 space-y-5" aria-label="需求理解与操作确认">
+   <div className="space-y-3">
+    <h3 className="font-semibold">需求理解</h3>
+    <ol className="space-y-3">{understandingPoints(draft,{...order,...base}).map(point=><li key={point.number} className={`rounded-lg border p-3 text-sm ${point.warning?'border-amber-200 bg-amber-50/60':'border-border bg-background'}`}><h4 className={`font-semibold mb-1 ${point.warning?'text-warning-strong':'text-primary'}`}>{point.number}、{point.title}</h4><p className="whitespace-pre-wrap break-words leading-relaxed"><HighlightedText text={point.text} order={{...order,...base}}/></p></li>)}</ol>
+    {draft.summary&&<details className="text-xs text-muted-foreground"><summary className="cursor-pointer">查看完整分析依据</summary><p className="whitespace-pre-wrap mt-2">{draft.summary}</p></details>}
+    {draft.analysisError&&<p role="alert" className="text-sm text-destructive">{draft.analysisError}</p>}
+   </div>
+   <div className="border-t border-border pt-4 space-y-2"><h3 className="font-semibold">系统建议操作（{draft.operations.length} 项建议，{draft.operations.filter(o=>o.selected).length} 项纳入执行）</h3><p className="text-sm text-muted-foreground">系统已根据需求、材料和备注列出建议及依据。请核对范围和已带入的信息，可取消不需要的操作；点击“确认操作并下发工单”后自动启动后续流程。</p></div>
+   {!draft.operations.length&&<div className="rounded-lg border border-amber-200 bg-amber-50/60 p-4 text-sm text-warning-strong">{order.status==='analyzing'?'正在分析需求并生成建议操作，请稍候…':'系统尚未生成有效操作清单，请点击下方“重新分析需求”。'}</div>}
    {draft.operations.map(op=>{const spec=GD_OPERATIONS[op.kind];if(!spec)return null;return <details key={op.id} open={op.selected} className="card p-4 space-y-3">
-    <summary className="cursor-pointer"><span className="inline-flex items-center gap-2"><input aria-label={`选择${spec.label}`} type="checkbox" checked={op.selected} disabled={!editable||busy} onClick={e=>e.stopPropagation()} onChange={e=>patchOp(op.id,{selected:e.target.checked})}/><strong>{spec.label}</strong><span className="text-xs text-muted-foreground">{op.id} · {spec.manual?'人工处理':spec.module}</span></span></summary>
+    <summary className="cursor-pointer"><span className="inline-flex items-center gap-2"><input aria-label={`确认执行${spec.label}`} type="checkbox" checked={op.selected} disabled={!editable||busy} onClick={e=>e.stopPropagation()} onChange={e=>update({...draft,operations:selectOperation(draft.operations,op.id,e.target.checked)})}/><strong>{spec.label}</strong><span className={`text-xs ${op.selected?'text-primary':'text-muted-foreground'}`}>{op.selected?'纳入执行':'暂不执行'}</span><span className="text-xs text-muted-foreground">{op.id} · {spec.manual?'人工处理':spec.module}</span></span></summary>
     <p className="text-sm text-muted-foreground mt-3">{op.reason}</p>
     {op.kind==='prompt'&&<p className="text-sm text-warning-strong">执行会在所填目标租户创建新的Demo bot并写入提示词。</p>}
     {op.kind==='lt'&&<p className="text-sm text-warning-strong">当前垒土创建目标固定为租户67966；执行包含创建、审核、导入所填场景。</p>}
     {['saas','private','ao'].includes(op.kind)&&<p className="text-xs text-muted-foreground">先执行分析与产出；话术改动沿用对应功能的写入确认流程。</p>}
     {op.kind==='kw'&&<p className="text-xs text-muted-foreground">自动产出关键词正则；知识答案及导入由接收人核对，超200条自动拆批保留全部问句。</p>}
-    <div className="grid sm:grid-cols-2 gap-3">{spec.fields.map(f=><OperationField key={f.key} f={f} op={op} order={order} disabled={!editable||busy} operations={draft.operations} change={(key,value)=>patchOp(op.id,{params:{...op.params,[key]:value}})}/>)}</div>
-    <div className="space-y-2"><p className="text-sm font-medium">需要先完成的操作（无依赖可不选）</p>{draft.operations.filter(o=>o.id!==op.id&&o.selected).map((other,i)=><label className="flex items-center gap-2 text-xs" key={other.id}><input type="checkbox" disabled={!editable||busy} checked={op.dependsOn?.includes(other.id)||false} onChange={e=>patchOp(op.id,{dependsOn:e.target.checked?[...(op.dependsOn||[]),other.id]:(op.dependsOn||[]).filter(x=>x!==other.id)})}/>{GD_OPERATIONS[other.kind]?.label} · {other.reason}</label>)}</div>
+    <div className="grid sm:grid-cols-2 gap-3">{spec.fields.map(f=><OperationField key={f.key} f={f} op={op} order={order} disabled={!editable||busy} operations={draft.operations} change={(key,value)=>{const deps=key==='botId'?(op.dependsOn||[]).filter(id=>`@${id}.botId`!==op.params.botId):op.dependsOn;patchOp(op.id,{params:{...op.params,[key]:value},dependsOn:key==='botId'&&String(value).startsWith('@')?[...new Set([...(deps||[]),String(value).slice(1).split('.')[0]])]:deps})}}/>)}</div>
+    {!!op.dependsOn?.length&&<p className="text-xs text-muted-foreground">执行顺序：等待{op.dependsOn.map(id=>GD_OPERATIONS[draft.operations.find(o=>o.id===id)?.kind]?.label||id).join('、')}完成后自动启动。依赖由系统安排。</p>}
    </details>})}
   </section>
   {editable&&<section className="card p-4 space-y-3">
    {!!draft.gaps?.length&&<div className="text-sm text-warning-strong"><p className="font-medium">待补齐信息（保存后重新检查）</p><ul className="list-disc pl-5 mt-2 space-y-1">{draft.gaps.map((g,i)=><li key={i}>{g}</li>)}</ul></div>}
-   <div className="flex flex-wrap gap-2"><button className={buttonClass} disabled={busy} onClick={save}>{dirty?'保存并检查材料':'保存方案'}</button><button className={primaryClass} disabled={blocked||!!draft.gaps?.length} onClick={()=>request('confirm',{revision:w.revision})}>确认方案并正式下发</button><button className={buttonClass} disabled={blocked} onClick={()=>request('analyze',{revision:w.revision})}>重新分析需求</button></div>
-   {dirty&&<p className="text-xs text-muted-foreground">有未保存修改，请先保存、核对后下发。</p>}
+   <div className="flex flex-wrap gap-2"><button className={buttonClass} disabled={busy} onClick={save}>{dirty?'保存并检查材料':'保存方案'}</button><button className={primaryClass} disabled={busy||!draft.operations.some(o=>o.selected)} onClick={confirmAndDispatch}>{busy?'正在处理…':'确认操作并下发工单'}</button><button className={buttonClass} disabled={blocked} onClick={()=>request('analyze',{revision:w.revision})}>重新分析需求</button></div>
+   {dirty&&<p className="text-xs text-muted-foreground">确认下发会一并保存当前修改、校验材料；信息齐全后立即派单执行。</p>}
    <label className="block text-sm">补充附件并重新分析（将重新生成未确认方案）<input className="block mt-2" disabled={blocked} type="file" multiple onChange={e=>{if(!e.target.files.length)return;const fd=new FormData();Array.from(e.target.files).forEach(f=>fd.append('files',f));request('attachments',fd);e.target.value=''}}/></label>
   </section>}
   {owner&&['rework','task_failed'].includes(order.status)&&<div className="card p-4 space-y-2"><p className="text-sm">需修改需求、材料或操作范围时，由提交人重新确认；已交付的结果会保留。</p><button className={buttonClass} disabled={busy} onClick={()=>request('reopen',{})}>调整方案与材料，重新确认</button></div>}

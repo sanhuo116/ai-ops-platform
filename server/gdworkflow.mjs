@@ -37,7 +37,7 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
    const gaps=validatePlan(cur,plan);plan.gaps=gaps;
    db.prepare('UPDATE gd_workflows SET plan=?,updated_at=? WHERE order_id=? AND revision=?').run(json(plan),now(),id,revision);
    phase(id,gaps.length?'needs_info':'awaiting_scope',gaps.length?'请提交人补齐信息并确认操作范围':'请提交人核对并确认执行方案');queue(get(id),'scope_ready','submitter',gaps.length?'📋 工单方案已生成，请补齐材料并确认':'📋 工单方案待你确认',String(revision));
-  }catch(e){const cur=get(id);if(cur.workflow.revision!==revision||cur.status!=='analyzing')return;const plan={summary:'需求分析未完成，可重试或手动制定方案',operations:[],materials:[],gaps:['请重试需求分析或手工添加操作'],analysisError:String(e.message).slice(0,600)};
+  }catch(e){const cur=get(id);if(cur.workflow.revision!==revision||cur.status!=='analyzing')return;const plan={summary:'需求分析未完成，请重新分析生成操作清单',operations:[],materials:[],gaps:['请重新分析需求，由系统生成建议操作'],analysisError:String(e.message).slice(0,600)};
    db.prepare('UPDATE gd_workflows SET plan=?,updated_at=? WHERE order_id=?').run(json(plan),now(),id);phase(id,'needs_info','需求分析失败，请查看原因并重试');queue(get(id),'analysis_failed','submitter','⚠️ 工单需求分析需要处理',String(revision));
   }finally{analyzing.delete(id);const current=get(id);if(current?.status==='analyzing'&&current.workflow.revision!==revision)void runAnalyze(id);}
  }
@@ -129,6 +129,11 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
   // 为既有未确认工单补齐映射，增加版本以保证提交人看到补齐后的范围再确认。
   for(const row of db.prepare("SELECT w.order_id FROM gd_workflows w JOIN gd_orders o ON o.id=w.order_id WHERE w.confirmed_revision IS NULL AND o.status IN ('needs_info','awaiting_scope')").all()){
    const o=get(row.order_id),plan=inheritPlan(o.workflow.plan,o);plan.gaps=validatePlan(o,plan);
+   // 兼容旧版曾静默丢弃操作的工单，仅重新分析未确认且无有效操作的方案，不自动下发。
+   if(!plan.operations.length&&!plan.analysisError){
+    db.prepare('UPDATE gd_workflows SET revision=revision+1,updated_at=? WHERE order_id=?').run(now(),o.id);
+    phase(o.id,'analyzing','旧方案缺少有效操作，正在重新分析；完成后仍需提交人确认');continue;
+   }
    if(json(plan)!==json(o.workflow.plan))tx(()=>{
     db.prepare('UPDATE gd_workflows SET plan=?,revision=revision+1,updated_at=? WHERE order_id=?').run(json(plan),now(),o.id);
     phase(o.id,plan.gaps.length?'needs_info':'awaiting_scope',plan.gaps.length?'已带入工单信息，请补齐其余缺失项':'已带入工单信息，请核对并确认执行方案');

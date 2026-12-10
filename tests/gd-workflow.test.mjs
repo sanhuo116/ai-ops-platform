@@ -41,3 +41,12 @@ test('保存补充操作由服务端继承基础字段；单独覆盖及上游�
  o=f.service.save(o.id,submitter,{revision:1,plan:{operations:[op('ao',{mode:'draft'},'a'),op('ao',{botId:'123456',mode:'draft'},'b')]}});assert.equal(o.workflow.plan.operations[0].params.botId,'6090720');assert.equal(o.workflow.plan.operations[1].params.botId,'123456');assert.equal(o.workflow.plan.operations[0].params.requirementBrief,'优化现有配置');
  o=f.service.save(o.id,submitter,{revision:o.workflow.revision,plan:o.workflow.plan,order:{bot_id:'987654'}});assert.equal(o.workflow.plan.operations[0].params.botId,'987654');assert.equal(o.workflow.plan.operations[1].params.botId,'123456');f.db.close();
 });
+
+test('旧版空操作工单启动后由系统重新分析，仍需提交人确认，分析失败不会重启循环',async()=>{
+ let analyses=0;const f=fixture({analyze:async()=>{analyses++;return{summary:'制作知识库',operations:[op()],gaps:[]}}});let o=await f.create();assert.equal(analyses,1);
+ f.db.prepare('UPDATE gd_workflows SET plan=? WHERE order_id=?').run(JSON.stringify({summary:'摘要提到制作，清单却为空',operations:[],gaps:['请至少选择一项操作']}),o.id);
+ const stop=f.service.start();await f.flush();stop();o=f.service.get(o.id);assert.equal(analyses,2);assert.equal(o.status,'awaiting_scope');assert.equal(o.workflow.revision,2);assert.equal(o.workflow.jobs.length,0);assert.equal(o.workflow.confirmed_revision,null);assert.equal(f.calls.length,0);
+ const stopAgain=f.service.start();await f.flush();stopAgain();assert.equal(analyses,2);
+ f.db.prepare('UPDATE gd_workflows SET plan=? WHERE order_id=?').run(JSON.stringify({operations:[],analysisError:'AI分析失败',gaps:['请重新分析']}),o.id);
+ const stopFailed=f.service.start();await f.flush();stopFailed();assert.equal(analyses,2);f.db.close();
+});
