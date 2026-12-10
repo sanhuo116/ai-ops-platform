@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { chat, parseJSONLoose } from './llm.mjs';
 import { pythonBin } from './skillpaths.mjs';
+import { resolveDemoTenant } from './demotenant.mjs';
 import { createDemoTask, updateDemoTask, getDemoTask, appendDemoLog, DEMO_DIR } from './demostore.mjs';
 
 const WB = 'https://sh.planet.byai.com';
@@ -49,39 +50,12 @@ async function resolveTenant(task, log) {
   const wb = tabs.find(t => t.type === 'page' && (t.url || '').includes('sh.planet.byai.com'));
   if (!wb) throw Object.assign(new Error('Chrome 未打开百应工作台（sh.planet.byai.com），请先登录'), { code: 'WB_LOGIN_NEEDED' });
   const p = await attach(wb);
-  let name = task.tenant_name.trim();
-  let cid = null, cname = '';
-  const digits = name.match(/^\s*(\d{4,9})\s*$/);
+  let cid, cname;
   try {
-    if (digits) {
-      // searchKey 只搜租户名、不认 ID；按 ID 查询时翻页遍历客户列表精确匹配 companyId
-      const raw = await p.ev(`
-        let all = [];
-        for (let pn = 1; pn <= 20; pn++) {
-          const r = await fetch('${WB}/bygw/api/boss/getCustomerList?pageNum=' + pn + '&pageSize=100', { credentials: 'include' });
-          const j = await r.json();
-          all = all.concat(j.data?.list || []);
-          if (!j.data || all.length >= (j.data.total || 0) || pn >= 20) break;
-        }
-        const hit = all.find(x => String(x.companyId) === ${JSON.stringify(digits[1])});
-        return hit ? JSON.stringify({ id: String(hit.companyId), name: hit.companyName }) : 'null';
-      `);
-      const hit = raw === 'null' ? null : JSON.parse(raw);
-      if (hit) { cid = hit.id; cname = hit.name; }
-      else throw new Error(`租户ID「${digits[1]}」不存在（已扫描全部客户列表），请确认 ID 或直接填租户名称`);
-    }
-    if (!cid) {
-      const raw = await p.ev(`const r=await fetch('${WB}/bygw/api/boss/getCustomerList?searchKey=' + encodeURIComponent(${JSON.stringify(name)}) + '&pageNum=1&pageSize=50',{credentials:'include'});return await r.text();`);
-      const j = JSON.parse(raw);
-      const list = j.data?.list || j.data || [];
-      const arr = Array.isArray(list) ? list : [];
-      if (!arr.length) throw new Error(`未找到租户「${name}」，请确认名称（可在客户中心 https://sh.planet.byai.com/byplanet/customer/manage 核对）`);
-      if (arr.length > 1 && !arr.some(x => x.companyName === name)) {
-        throw new Error(`租户名「${name}」匹配到 ${arr.length} 个：${arr.slice(0, 5).map(x => `${x.companyName}(${x.companyId})`).join('、')}；请精确填写`);
-      }
-      const hit = arr.find(x => x.companyName === name) || arr[0];
-      cid = String(hit.companyId); cname = hit.companyName;
-    }
+    ({ cid, cname } = await resolveDemoTenant(task.tenant_name, async query => {
+      const url = `${WB}/bygw/api/boss/getCustomerList?${new URLSearchParams(query)}`;
+      return p.ev(`const r=await fetch(${JSON.stringify(url)},{credentials:'include'});return {status:r.status,body:await r.json().catch(()=>null)};`);
+    }));
   } finally { p.close(); }
   log(`租户解析：${cname}（${cid}）`);
   return { cid, cname };
@@ -415,7 +389,7 @@ export async function runDemoTask(taskId, log = () => { }) {
     for (let a = 1; a <= 2; a++) {
       try { const r = await resolveTenant(task, L); cid = r.cid; cname = r.cname; break; }
       catch (e) {
-        if (a === 2 || e.code === 'WB_LOGIN_NEEDED') throw e;
+        if (a === 2 || e.code === 'WB_LOGIN_NEEDED' || e.retryable === false) throw e;
         L(`租户解析失败（${String(e.message || e).slice(0, 60)}），重载工作台后重试…`);
         try {
           const tabs = await cdpList();

@@ -67,10 +67,10 @@ export default function DemoNew() {
         <div>
           <label className="block text-sm font-medium mb-2">租户名称 / 租户ID <span className="text-destructive">*</span></label>
           <input value={tenantName} onChange={e => setTenantName(e.target.value)}
-            placeholder="填租户名称（如 松江交警ai外呼）或直接填租户ID（如 67966），两种都支持"
+            placeholder="例如：67966，或公安saas测试账号（67966），也可只填名称"
             className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm" />
           <div className="text-xs text-muted-foreground mt-1.5">
-            可在 <a href="https://sh.planet.byai.com/byplanet/customer/manage" target="_blank" rel="noreferrer" className="underline">客户中心</a> 核对名称与ID；名称有重名时建议直接填租户ID
+            支持名称、ID或名称（ID）；有ID时按ID核对。可在 <a href="https://sh.planet.byai.com/byplanet/customer/manage" target="_blank" rel="noreferrer" className="underline">客户中心</a> 查看，重名时请填写ID。
           </div>
         </div>
 
