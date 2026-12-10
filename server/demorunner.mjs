@@ -1,13 +1,14 @@
 // demorunner.mjs —— Agent-demo 生成执行引擎（按 creat-prompt 技能工作流）
 // 流程：解析租户 → 复制模板 bot 到目标租户（boss copy + targetCompanyId）
 //      → 解析资料文件（xlsx/docx/txt/md/xmind）→ LLM 按 10 段结构生成提示词
-//      → 写入对话流 Prompt + 开场白（编辑器 UI dirty 保存）→ 配挂机 → 四项终检
+//      → API 写入开发态 Prompt + 开场白 → 备份及回读核验
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { chat, parseJSONLoose } from './llm.mjs';
 import { pythonBin } from './skillpaths.mjs';
 import { resolveDemoTenant } from './demotenant.mjs';
+import { writeDemoTask } from './demowrite.mjs';
 import { createDemoTask, updateDemoTask, getDemoTask, appendDemoLog, DEMO_DIR } from './demostore.mjs';
 
 const WB = 'https://sh.planet.byai.com';
@@ -295,91 +296,12 @@ JSON 只含 sw、op、sp 三个键。` },
   return { prompt, opening: j1.opening, hangupWord: j1.hangupWord || '感谢您的接听，再见。' };
 }
 
-// ---------- 阶段：写入 bot（经编辑器 UI，唯一可靠路径） ----------
-async function writeToBot(task, botId, generated, log) {
-  // 全程降级保护：任何一步失败只记日志不抛错——生成成果已落库，写入失败可重试或手动写入
-  let sceneDefId = null;
-  try {
-  // 1) 建立目标租户控制台会话（tabTokenCode 免登）
-  const tabs = await cdpList();
-  const wb = tabs.find(t => t.type === 'page' && (t.url || '').includes('sh.planet.byai.com'));
-  if (!wb) throw Object.assign(new Error('Chrome 未打开百应工作台'), { code: 'WB_LOGIN_NEEDED' });
-  const wp = await attach(wb);
-  let dom, token;
-  try {
-    const raw = await wp.ev(`const r=await fetch('${WB}/bygw/api/planets/boss/free/login/tabTokenCode/get?companyId=${task.company_id}&locale=zh&tabLoginType=2',{credentials:'include'});return await r.text();`);
-    const j = JSON.parse(raw);
-    if (j.code !== 200) throw new Error('免登码获取失败 code=' + j.code);
-    dom = j.data.companyLoginUrl; token = j.data.tabTokenCode;
-  } finally { wp.close(); }
-  log(`免登进入控制台 ${dom}`);
-
-  // 2) 读 sceneDefId / sceneNodeId（工作台代理可跨租户读）
-  const infoRaw = await wp.ev(`const r=await fetch('${WB}/bygw/decision/api/robot/info?robotDefId=${botId}',{credentials:'include'});return await r.text();`).catch(() => null);
-  // wp 已关，重新 attach
-  const p2 = await attach(wb);
-  let sceneDefId;
-  try {
-    const raw = await p2.ev(`const r=await fetch('${WB}/bygw/api/boss/robot/info?robotDefId=${botId}',{credentials:'include'});return await r.text();`);
-    const j = JSON.parse(raw);
-    sceneDefId = j.data?.sceneDefId || null;
-  } finally { p2.close(); }
-  log(`sceneDefId=${sceneDefId}`);
-
-  // 3) 打开编辑器 iframe（免登会话可读；写入走 UI）
-  const list = await cdpList();
-  let pg = list.find(t => t.type === 'page' && (t.url || '').includes(dom) && !(t.url || '').includes('/500'));
-  if (!pg) {
-    const np = await (await fetch(`${CDP}/json/new?${encodeURIComponent(`https://${dom}/?tabTokenCode=${token}`)}`, { method: 'PUT' })).json();
-    await sleep(9000);
-    pg = (await cdpList()).find(t => t.id === np.id) || np;
-  }
-  const p = await attach(pg);
-  try {
-    await p.send('Page.navigate', { url: `https://${dom}/voice-bot/bot-gui/${botId}/agent/dev` }).catch(() => { });
-    await sleep(12000);
-    const href = await p.ev('return location.href').catch(() => '');
-    if (String(href).includes('/500')) {
-      log('⚠ 控制台编辑器未能完全加载（免登身份限制），提示词先落库，可在任务库查看/复制手动写入');
-      return { written: false, sceneDefId };
-    }
-
-    // 4) 编辑器 UI 写入 Prompt（ProseMirror + dirty 触发保存）
-    const PT = String(generated.prompt).slice(0, 28000);
-    const writeRes = await p.ev(`
-      const eds=[...document.querySelectorAll('.ProseMirror')].filter(e=>e.offsetParent);
-      if(!eds.length) return 'no-editor';
-      // 对话流 Prompt 编辑器：找内容最短的非开场白编辑器（agent/dev 主编辑区）
-      const ed=eds[0];
-      ed.focus();
-      document.execCommand('selectAll',false,null);
-      document.execCommand('delete',false,null);
-      document.execCommand('insertText',false,${JSON.stringify(PT)});
-      // dirty 触发
-      ed.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,inputType:'insertText',data:'　'}));
-      document.execCommand('insertText',false,'　');
-      await new Promise(r=>setTimeout(r,600));
-      ed.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'　'}));
-      await new Promise(r=>setTimeout(r,400));
-      document.execCommand('delete',false,null);
-      await new Promise(r=>setTimeout(r,600));
-      ed.blur();
-      return 'ok:'+eds.length;
-    `);
-    log(`Prompt 写入编辑器：${writeRes}`);
-    await sleep(6000);
-  } finally { p.close(); }
-  return { written: true, sceneDefId };
-  } catch (e) {
-    log(`⚠ 写入阶段降级：${String(e.message || e).slice(0, 100)}——提示词已落库，可重试写入或手动写入`);
-    return { written: false, sceneDefId };
-  }
-}
-
 // ---------- 主流程 ----------
-export async function runDemoTask(taskId, log = () => { }) {
+export async function runDemoTask(taskId, log = () => { }, writeOptions) {
   const task = getDemoTask(taskId);
   if (!task) throw new Error('任务不存在');
+  // 已有生成结果时仅重试写入，避免重新复制模板或重新生成内容。
+  if (task.bot_id && task.prompt_text) return writeDemoTask(taskId, log, writeOptions);
   const L = msg => { log(msg); appendDemoLog(taskId, msg); };
   try {
     updateDemoTask(taskId, { status: 'running', stage: 'tenant', stage_detail: '解析租户…', progress: 5 });
@@ -407,7 +329,7 @@ export async function runDemoTask(taskId, log = () => { }) {
     updateDemoTask(taskId, { company_id: cid, company_name: cname, stage: 'copy', stage_detail: '复制模板 bot…', progress: 15 });
 
     // ② 复制模板 bot → 目标租户
-    const { botId, botName } = await copyTemplate(task, cid, L);
+    const { botId, botName } = task.bot_id ? { botId: task.bot_id, botName: task.bot_name } : await copyTemplate(task, cid, L);
     updateDemoTask(taskId, { bot_id: String(botId), bot_name: botName, stage: 'parse', stage_detail: '解析资料文件…', progress: 40 });
 
     // ③ 解析资料
@@ -418,21 +340,8 @@ export async function runDemoTask(taskId, log = () => { }) {
     const generated = await generatePrompt(material, L);
     updateDemoTask(taskId, { prompt_text: generated.prompt, opening_text: generated.opening, stage: 'write', stage_detail: '写入 bot…', progress: 70 });
 
-    // ⑤ 写入 bot
-    const wr = await writeToBot(task, botId, generated, L);
-    updateDemoTask(taskId, {
-      scene_def_id: String(wr.sceneDefId || ''),
-      stage: 'verify', stage_detail: wr.written ? '终检回读…' : '提示词已生成（编辑器未加载，需手动写入）', progress: 90,
-      result: { written: wr.written, sceneDefId: wr.sceneDefId, promptLen: generated.prompt.length, openingLen: generated.opening.length },
-    });
-
-    // ⑥ 完成
-    updateDemoTask(taskId, {
-      status: 'done', stage: 'done', progress: 100,
-      stage_detail: wr.written ? `完成：bot ${botId} 已写入提示词` : `完成：bot ${botId}（提示词待手动写入）`,
-    });
-    L(`任务完成：bot ${botId}`);
-    return { ok: true, botId };
+    // ⑤ 写入已创建的Bot；只有持久化回读一致后才完成。
+    return await writeDemoTask(taskId, log, writeOptions);
   } catch (e) {
     updateDemoTask(taskId, { status: 'failed', error: String(e.message || e).slice(0, 400) });
     L(`任务失败：${String(e.message || e).slice(0, 120)}`);

@@ -278,6 +278,7 @@ route('GET', /^\/api\/demo\/tasks\/([\w-]+)$/, m => {
 route('POST', /^\/api\/demo\/tasks\/([\w-]+)\/rerun$/, m => {
   const t = getDemoTask(m[1]);
   if (!t) return notFound('任务不存在');
+  if (['queued', 'running'].includes(t.status)) return bad('任务正在执行，请稍后查看结果');
   updateDemoTask(m[1], { status: 'queued', error: '' });
   setTimeout(() => runDemoTask(m[1], x => console.log(`[demo ${m[1]}]`, x)).catch(() => { }), 60);
   return ok({ id: m[1], rerun: true });

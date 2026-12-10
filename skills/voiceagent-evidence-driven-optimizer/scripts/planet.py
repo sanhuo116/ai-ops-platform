@@ -58,12 +58,16 @@ def prompt_payload(config):
     return payload
 
 
-def prompt_fingerprint(payload):
+def prompt_fingerprint(payload, *, tool_order_insensitive=False):
     semantic = json.loads(json.dumps(payload))
     # The observed gpt/update endpoint recreates tool rows on every save.
     # configId alone is a generated storage identity, not tool behavior.
     for tool in semantic.get('functionCallConfig', []):
         tool.pop('configId', None)
+    # This endpoint also returns named tool rows in a different order after save.
+    # Preserve every row and behavior field; only storage identity/order are ignored.
+    if tool_order_insensitive and isinstance(semantic.get('functionCallConfig'), list):
+        semantic['functionCallConfig'].sort(key=lambda tool: json.dumps(tool, sort_keys=True, ensure_ascii=False))
     return fingerprint(semantic)
 
 
@@ -90,8 +94,10 @@ def make_prompt_plan(client, bot_id, text, node_id=None, variant=1):
 def apply_prompt_plan(client, plan, rollback=False):
     if plan.get('kind') != 'dev-prompt-change-v2' or plan.get('environment') != 'dev':
         raise PlanetError('ONLY_DEV_PROMPT_PLANS_SUPPORTED')
+    # Opt in for new demo plans; historical plans retain their original hashes.
+    digest = lambda payload: prompt_fingerprint(payload, tool_order_insensitive=plan.get('tool_order_insensitive') is True)
     for key in ('before', 'after'):
-        if prompt_fingerprint(plan[key]) != plan[key + '_sha256']:
+        if digest(plan[key]) != plan[key + '_sha256']:
             raise PlanetError('PLAN_INTEGRITY_FAILED')
         if int(plan[key]['robotDefId']) != int(plan['bot_id']) or int(plan[key]['sceneNodeId']) != int(plan['node_id']):
             raise PlanetError('PLAN_TARGET_MISMATCH')
@@ -101,16 +107,16 @@ def apply_prompt_plan(client, plan, rollback=False):
     if not any(int(n['sceneNodeId']) == plan['node_id'] for n in nodes):
         raise PlanetError('NODE_NOT_IN_BOT')
     current = prompt_payload(client.prompt(plan['node_id'], 'dev'))
-    if prompt_fingerprint(current) != plan[expected + '_sha256']:
+    if digest(current) != plan[expected + '_sha256']:
         raise PlanetError('STALE_PLAN: current configuration changed; no write performed')
     payload = json.loads(json.dumps(plan[target]))
     payload['functionCallConfig'] = current['functionCallConfig']
     client.request('/decision/api/gpt/update', payload=payload, method='POST')
     actual = prompt_payload(client.prompt(plan['node_id'], 'dev'))
-    if prompt_fingerprint(actual) != plan[target + '_sha256']:
+    if digest(actual) != plan[target + '_sha256']:
         raise PlanetError('WRITE_READBACK_MISMATCH: inspect current config and saved plan')
     return {'bot_id': plan['bot_id'], 'environment': 'dev', 'node_id': plan['node_id'],
-            'rolled_back': rollback, 'readback_verified': True, 'sha256': prompt_fingerprint(actual),
+            'rolled_back': rollback, 'readback_verified': True, 'sha256': digest(actual),
             'generated_tool_ids_changed': [x.get('configId') for x in current['functionCallConfig']]
                 != [x.get('configId') for x in actual['functionCallConfig']]}
 

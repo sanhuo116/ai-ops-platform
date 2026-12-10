@@ -111,7 +111,7 @@ export default function DemoTasks() {
                     )}
                     {(t.status === 'failed' || t.status === 'done') && (
                       <button className="text-xs text-muted-foreground hover:text-accent-foreground"
-                        onClick={e => rerun(e, t.id)}><RefreshCcwDot size={14} className="inline" /></button>
+                        onClick={e => rerun(e, t.id)} title={t.bot_id && t.prompt_text ? '重试写入现有Agent' : '重试任务'}><RefreshCcwDot size={14} className="inline" /></button>
                     )}
                   </td>
                 </tr>
@@ -130,12 +130,24 @@ export function DemoTaskDetail() {
   const nav = useNavigate()
   const [t, setT] = useState(null)
   const [showPrompt, setShowPrompt] = useState(false)
+  const [writing, setWriting] = useState(false)
+  const [writeError, setWriteError] = useState('')
 
   const load = useCallback(async () => {
     const r = await apiFetch(`/api/demo/tasks/${id}`)
     if (r.ok) setT(await r.json())
   }, [id])
   useEffect(() => { load(); const ti = setInterval(load, 2500); return () => clearInterval(ti) }, [load])
+
+  const retryWrite = async () => {
+    setWriting(true); setWriteError('')
+    try {
+      const r = await apiFetch(`/api/demo/tasks/${id}/rerun`, { method: 'POST' })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || '写入未启动，请稍后重试')
+      await load()
+    } catch (e) { setWriteError(e.message) } finally { setWriting(false) }
+  }
 
   if (!t) return <div className="p-8 text-muted-foreground">加载中…</div>
   const meta = STATUS_META[t.status] || STATUS_META.queued
@@ -196,7 +208,11 @@ export function DemoTaskDetail() {
           </div>
           {t.bot_name && <div className="text-sm text-muted-foreground mono">{t.bot_name}</div>}
           {t.result?.written && <span className="rounded-full bg-success-weak text-success-strong px-2.5 py-1 text-xs font-medium">提示词已写入</span>}
-          {t.result && !t.result.written && <span className="rounded-full bg-warning-weak text-warning-strong px-2.5 py-1 text-xs font-medium">提示词待手动写入</span>}
+          {t.result && !t.result.written && <span className="rounded-full bg-warning-weak text-warning-strong px-2.5 py-1 text-xs font-medium">提示词待自动写入</span>}
+          {t.prompt_text && !t.result?.written && !['queued', 'running'].includes(t.status) && (
+            <button onClick={retryWrite} disabled={writing} className="rounded-lg bg-primary text-primary-foreground px-3 py-1.5 text-sm disabled:opacity-50">{writing ? '正在启动…' : '重试自动写入'}</button>
+          )}
+          {writeError && <div className="text-sm text-destructive">{writeError}</div>}
         </div>
       )}
 
