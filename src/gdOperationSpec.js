@@ -21,6 +21,63 @@ export const GD_OPERATIONS = {
 export const GD_STATUS_LABELS = { analyzing:'需求分析中', needs_info:'待补充材料', awaiting_scope:'待提交人确认', dispatching:'派发中', processing:'执行中', task_failed:'部分任务失败', awaiting_receiver:'待接收人确认', awaiting_acceptance:'待提交人验收', rework:'待返工', done:'完成', cancelled:'已取消', submitted:'已提交', received:'已接收', rejected:'已驳回' }
 
 const empty = value => value === undefined || value === null || String(value).trim() === ''
+
+// 兼容模型输出的编号、JSON数组、文件名及“编号-文件名”。不猜测有歧义的附件。
+export function resolveAttachmentRefs(value, attachments = []) {
+  let input = value
+  if (typeof input === 'string') {
+    try { if (/^\s*[\[{]/.test(input)) input = JSON.parse(input) } catch { /* 按原始引用继续检查 */ }
+  }
+  const raw = Array.isArray(input) ? input : empty(input) ? [] : [input]
+  const tokens = raw.flatMap(token => {
+    if (typeof token !== 'string') return [token]
+    // 文件名本身允许含逗号；完整匹配优先。
+    if (attachments.some((a,i) => a.name === token.trim() || [`${i}-${a.name}`,`${i}:${a.name}`,`${i}：${a.name}`].includes(token.trim()))) return [token.trim()]
+    const parts = []; let current = '', depth = 0
+    for (const char of token) {
+      if ('（('.includes(char)) depth++
+      if (depth === 0 && /[,，;；\n]/.test(char)) { if (current.trim()) parts.push(current.trim()); current = ''; continue }
+      current += char
+      if ('）)'.includes(char)) depth = Math.max(0, depth - 1)
+    }
+    if (current.trim()) parts.push(current.trim())
+    return parts
+  })
+  const indexes = [], invalid = []
+  for (const token of tokens) {
+    let index = -1
+    if (typeof token === 'number' || /^\d+$/.test(String(token))) index = Number(token)
+    else if (token && typeof token === 'object') {
+      const candidate = token.index
+      if (/^\d+$/.test(String(candidate)) && (!token.name || attachments[+candidate]?.name === token.name)) index = +candidate
+    } else {
+      const text = String(token), prefix = text.match(/^(?:附件\s*)?(\d+)\s*[-:：、]\s*(.+)$/)
+      if (prefix) {
+        const name = attachments[+prefix[1]]?.name
+        if (name && (prefix[2] === name || prefix[2].startsWith(name + '（') || prefix[2].startsWith(name + '('))) index = +prefix[1]
+      } else {
+        const matches = attachments.flatMap((a, i) => a.name === text ? [i] : [])
+        if (matches.length === 1) index = matches[0]
+      }
+    }
+    if (Number.isSafeInteger(index) && index >= 0 && attachments[index]) {
+      if (!indexes.includes(index)) indexes.push(index)
+    } else invalid.push(typeof token === 'object' ? JSON.stringify(token) : String(token))
+  }
+  // 旧版复选框会将无效引用写成NaN；已有明确有效附件时只清理该历史标记。
+  return { indexes, invalid: indexes.length && (attachments.length === 1 || indexes.length === attachments.length) ? invalid.filter(s => s !== 'NaN') : invalid }
+}
+
+export function normalizeAttachmentParams(params, order = {}) {
+  const next = { ...params }
+  for (const key of ['materialFiles', 'reportFiles', 'callFile', 'kbFile', 'bundleFile']) {
+    if (empty(next[key])) continue
+    const refs = resolveAttachmentRefs(next[key], order.attachments || [])
+    const multiple = ['materialFiles', 'reportFiles'].includes(key)
+    if (!refs.invalid.length && (multiple || refs.indexes.length === 1)) next[key] = refs.indexes.join(',')
+  }
+  return next
+}
 export function orderPeriodDates(period) {
   const parts = String(period || '').match(/\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?/g) || []
   const dates = parts.map(part => {
@@ -48,6 +105,8 @@ export function operationDefaults(kind, order = {}) {
     if (order.media === '语音' && order.version === 'saas') candidate.templateId = 'saas-general'
     else if (order.media === '文本') candidate.templateId = 'text-project'
   }
+  if (kind === 'prompt') candidate.templateBotId = '6411520'
+  if (kind === 'xs') candidate.perKb = 5
   const attachments = Array.isArray(order.attachments) ? order.attachments : []
   const uniqueFile = re => { const matches = attachments.flatMap((a,i) => re.test(a.name || '') ? [i] : []); return matches.length === 1 ? matches[0] : undefined }
   candidate.callFile = uniqueFile(/(?:通话|录音|calls?).*\.(?:csv|xlsx?|jsonl|zip)$/i)
@@ -56,14 +115,14 @@ export function operationDefaults(kind, order = {}) {
   if (!empty(candidate.callFile)) candidate.callSource = 'upload'
   else if (candidate.days) candidate.callSource = 'fetch'
   if (['prompt','ao'].includes(kind)) {
-    const files = attachments.flatMap((a,i) => /\.(?:txt|md|json|csv|xlsx?|docx|pdf)$/i.test(a.name || '') ? [i] : [])
+    const files = attachments.flatMap((a,i) => /\.(?:txt|md|json|csv|xlsx?|docx|pdf|xmind)$/i.test(a.name || '') ? [i] : [])
     if (files.length) candidate.materialFiles = files.join(',')
   }
   return Object.fromEntries(spec.fields.filter(f => !empty(candidate[f.key])).map(f => [f.key, candidate[f.key]]))
 }
 // 只补齐缺失项；基础信息变更时，仅同步仍与旧基础信息一致的字段，保留单项覆盖及上游bot引用。
 export function inheritOperation(op, order, previousOrder) {
-  const params = { ...(op.params || {}) }, defaults = operationDefaults(op.kind, order)
+  const params = normalizeAttachmentParams(op.params || {}, order), defaults = operationDefaults(op.kind, order)
   const previous = previousOrder ? operationDefaults(op.kind, previousOrder) : {}
   for (const key of new Set([...Object.keys(defaults), ...Object.keys(previous)])) {
     if (!empty(previous[key]) && String(params[key]) === String(previous[key])) {
@@ -74,5 +133,16 @@ export function inheritOperation(op, order, previousOrder) {
   return { ...op, params }
 }
 export function inheritPlan(plan, order, previousOrder) {
-  return { ...plan, operations: (plan.operations || []).map(op => inheritOperation(op, order, previousOrder)) }
+  const operations = (plan.operations || []).map(op => inheritOperation(op, order, previousOrder))
+  const prompts = operations.filter(op => op.selected && op.kind === 'prompt')
+  for (const op of operations) {
+    if (empty(op.params.botId) && ['xs', 'zj', 'ao'].includes(op.kind) && prompts.length === 1) op.params.botId = `@${prompts[0].id}.botId`
+    const ref = String(op.params.botId || '').match(/^@([\w-]+)\.botId$/)
+    if (ref && prompts.some(p => p.id === ref[1]) && ref[1] !== op.id) op.dependsOn = [...new Set([...(op.dependsOn || []), ref[1]])]
+    if (empty(op.params.callSource) && ['zj', 'saas'].includes(op.kind)) {
+      if (!empty(op.params.callFile)) op.params.callSource = 'upload'
+      else if (!empty(op.params.tenantId) && !empty(op.params.days)) op.params.callSource = 'fetch'
+    }
+  }
+  return { ...plan, operations }
 }

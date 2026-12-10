@@ -1,6 +1,7 @@
+import { gapSummary } from '../src/gdGuidance.js';
 import { inheritPlan } from '../src/gdOperationSpec.js';
 import { createHash } from 'node:crypto';
-import { GD_OPERATIONS, validatePlan, normalizeParams } from './gdplan.mjs';
+import { GD_OPERATIONS, validatePlan, normalizeParams, extractMaterials } from './gdplan.mjs';
 import { resolveReceiverOpenId } from './gdnotify.mjs';
 const json=v=>JSON.stringify(v), now=()=>new Date().toISOString();
 const fail=(msg,code=400)=>{throw Object.assign(Error(msg),{status:code});};
@@ -42,7 +43,7 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
   }finally{analyzing.delete(id);const current=get(id);if(current?.status==='analyzing'&&current.workflow.revision!==revision)void runAnalyze(id);}
  }
  function editable(o){if(!['analyzing','needs_info','awaiting_scope'].includes(o.status))fail('方案已下发，不能修改已确认的输入；请新建工单处理范围变更',409);}
- function save(id,user,body){const o=get(id);if(!o?.workflow)fail('该历史工单不支持需求方案');owner(o,user);editable(o);if(+body.revision!==o.workflow.revision)fail('方案已更新，请刷新后重试',409);
+ function prepare(id,user,body){const o=get(id);if(!o?.workflow)fail('该历史工单不支持需求方案');owner(o,user);editable(o);if(+body.revision!==o.workflow.revision)fail('方案已更新，请刷新后重试',409);
   const raw=body.plan;if(!raw||!Array.isArray(raw.operations)||raw.operations.length>100)fail('操作方案格式无效（最多100项）');const unique=new Set();
   const operations=raw.operations.map(x=>{if(!/^[\w-]{1,50}$/.test(x.id||'')||unique.has(x.id)||!GD_OPERATIONS[x.kind])fail('操作编号重复或类型无效');unique.add(x.id);return{id:x.id,kind:x.kind,selected:x.selected===true,reason:String(x.reason||'').slice(0,3000),dependsOn:Array.isArray(x.dependsOn)?x.dependsOn.map(String):[],params:normalizeParams(x.kind,x.params)};});
   let plan={...o.workflow.plan,summary:String(raw.summary||''),operations,analysisError:''};
@@ -50,12 +51,17 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
   if(patch.receiver&&!resolveReceiver(patch.receiver).openId)fail('接收人需选择已配置飞书身份的三火或吉米');
   plan=inheritPlan(plan,{...o,...patch},o);
   plan.gaps=validatePlan({...o,...patch},plan);
-  tx(()=>{updateOrder(id,patch);db.prepare('UPDATE gd_workflows SET plan=?,revision=revision+1,updated_at=? WHERE order_id=?').run(json(plan),now(),id);phase(id,plan.gaps.length?'needs_info':'awaiting_scope',plan.gaps.length?'请补齐所选操作的缺失信息':'方案已保存，等待提交人确认下发');});return get(id);
+  return {o,patch,plan};
+ }
+ function preview(id,user,body){const {o,plan}=prepare(id,user,body);return{revision:o.workflow.revision,plan};}
+ function save(id,user,body){
+  const {patch,plan}=prepare(id,user,body);
+  tx(()=>{updateOrder(id,patch);db.prepare('UPDATE gd_workflows SET plan=?,revision=revision+1,updated_at=? WHERE order_id=?').run(json(plan),now(),id);phase(id,plan.gaps.length?'needs_info':'awaiting_scope',plan.gaps.length?'请按待补充说明完善信息，已有内容无需重复填写':'方案已保存，等待提交人确认下发');});return get(id);
  }
  function reanalyze(id,user,revision){const o=get(id);owner(o,user);editable(o);if(+revision!==o.workflow.revision)fail('方案已更新',409);db.prepare('UPDATE gd_workflows SET revision=revision+1 WHERE order_id=?').run(id);phase(id,'analyzing','正在重新理解需求与材料');void runAnalyze(id);return get(id);}
  async function confirm(id,user,revision){let o=get(id);if(!o?.workflow)fail('历史工单没有待确认方案');owner(o,user);
   if(o.workflow.confirmed_revision===+revision)return get(id);editable(o);if(+revision!==o.workflow.revision)fail('方案已更新，请重新核对',409);
-  const gaps=validatePlan(o,o.workflow.plan);if(gaps.length)fail(gaps.join('；'));
+  const gaps=validatePlan(o,o.workflow.plan);if(gaps.length)fail(gapSummary({...o.workflow.plan,gaps},o));
   await preflight(o,o.workflow.plan);
   const target=resolveReceiver(o.receiver).openId;if(!target)fail('接收人飞书身份未配置');
   const sid=o.workflow.submitter_open_id||await resolveIdentity(JSON.parse(o.workflow.submitter_identity));if(!sid)fail('无法解析提交人的飞书身份，请在通知身份设置中补充本人当前应用open_id');
@@ -125,6 +131,19 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
    db.prepare('UPDATE gd_jobs SET status=?,tasks=?,error=?,updated_at=? WHERE id=?').run(complete?'done':'failed',json(tasks),complete?'':'服务重启中断，已保留关联任务与产物；请接收人核查后重试',now(),row.id);
   }
  }
+ async function refreshMaterialInfo(id){
+  const before=get(id);if(!before||before.workflow.confirmed_revision)return;
+  try{
+   const materials=await extractMaterials(before);const cur=get(id);
+   if(cur.workflow.revision!==before.workflow.revision||cur.workflow.confirmed_revision||!['needs_info','awaiting_scope'].includes(cur.status))return;
+   const plan={...cur.workflow.plan,materials:materials.map(({text,kb,...rest})=>({...rest,textLength:text?.length||0,kbCount:kb?.length||0}))};
+   plan.gaps=validatePlan(cur,plan);
+   if(json(plan)!==json(cur.workflow.plan))tx(()=>{
+    db.prepare('UPDATE gd_workflows SET plan=?,revision=revision+1,updated_at=? WHERE order_id=?').run(json(plan),now(),id);
+    phase(id,plan.gaps.length?'needs_info':'awaiting_scope',plan.gaps.length?'已更新材料识别，请按说明补充剩余信息':'材料已自动关联，请确认执行范围后下发');
+   });
+  }catch(e){console.error('[gd material refresh]',id,e.message);}
+ }
  function start(){
   // 为既有未确认工单补齐映射，增加版本以保证提交人看到补齐后的范围再确认。
   for(const row of db.prepare("SELECT w.order_id FROM gd_workflows w JOIN gd_orders o ON o.id=w.order_id WHERE w.confirmed_revision IS NULL AND o.status IN ('needs_info','awaiting_scope')").all()){
@@ -139,11 +158,14 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
     phase(o.id,plan.gaps.length?'needs_info':'awaiting_scope',plan.gaps.length?'已带入工单信息，请补齐其余缺失项':'已带入工单信息，请核对并确认执行方案');
    });
   }
+  for(const row of db.prepare("SELECT w.order_id FROM gd_workflows w JOIN gd_orders o ON o.id=w.order_id WHERE w.confirmed_revision IS NULL AND o.status IN ('needs_info','awaiting_scope')").all()){
+   const o=get(row.order_id);if(o.workflow.plan.materials?.some(a=>/\.xmind$/i.test(a.name)&&/未自动理解/.test(a.error||'')))void refreshMaterialInfo(o.id);
+  }
   db.prepare("UPDATE gd_outbox SET status='pending',next_at=0 WHERE status='sending'").run();
   for(const r of db.prepare("SELECT w.order_id FROM gd_workflows w JOIN gd_orders o ON o.id=w.order_id WHERE o.status='analyzing'").all())void runAnalyze(r.order_id);
   jobsWorking=true;void recover().catch(e=>console.error('[gd recovery]',e.message)).finally(()=>{jobsWorking=false;void tick();});
   const timer=setInterval(()=>void tick(),2000);timer.unref();return()=>clearInterval(timer);
  }
 
- return {get,init,save,reanalyze,confirm,review,accept,manual,retry,resubmit,bind,reopen,retryNotifications,tick,start};
+ return {get,init,save,preview,reanalyze,confirm,review,accept,manual,retry,resubmit,bind,reopen,retryNotifications,tick,start};
 }

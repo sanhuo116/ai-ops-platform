@@ -13,3 +13,13 @@ test('Agent优化工单材料逐段进入台账，末段不丢失，解析失败
  await assert.rejects(buildMaterialLedger([{name:'资料',text:'条件'}],{chatImpl:async()=>({text:'invalid'})}),/台账提取失败/);
 });
 test('知识库CSV标准化为真实XLSX，保持问答字段供质检引擎读取',()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aiops-gd-kb-'));try{const input=path.join(dir,'kb.csv'),output=path.join(dir,'knowledge.xlsx');fs.writeFileSync(input,'标准问,答案\n如何办理,须本人办理\n');const r=spawnSync(pythonBin(),[path.resolve('server/gdmaterials.py'),'--kb-xlsx',output],{input:JSON.stringify([{index:0,name:'kb.csv',path:input}]),encoding:'utf8'});assert.equal(r.status,0,r.stderr);const check=spawnSync(pythonBin(),['-c',"from openpyxl import load_workbook\nimport sys\nw=load_workbook(sys.argv[1]);assert w.active.cell(2,1).value=='如何办理';assert w.active.cell(2,2).value=='须本人办理'",output],{encoding:'utf8'});assert.equal(check.status,0,check.stderr);}finally{fs.rmSync(dir,{recursive:true,force:true});}});
+
+test('XMind新旧格式完整读取主题和备注，免去用户转换与重复上传',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aiops-gd-xmind-'));try{
+ const create=spawnSync(pythonBin(),['-c',`import zipfile,json,sys,os
+root=sys.argv[1]
+with zipfile.ZipFile(os.path.join(root,'流程.xmind'),'w') as z:z.writestr('content.json',json.dumps([{'title':'迁移流程','rootTopic':{'title':'办理条件','children':{'attached':[{'title':'本人申请','notes':{'plain':{'content':'末尾例外：监护人可代办'}}}]}}}],ensure_ascii=False))
+with zipfile.ZipFile(os.path.join(root,'旧版.xmind'),'w') as z:z.writestr('content.xml','<xmap-content xmlns="urn:xmind:xmap:xmlns:content:2.0"><sheet><title>迁移流程</title><topic><title>必须核实材料</title><notes><plain>最后一条例外：异地不适用</plain></notes></topic></sheet></xmap-content>')`,dir],{encoding:'utf8'});assert.equal(create.status,0,create.stderr);
+ const materials=await extractMaterials({attachments:['流程.xmind','旧版.xmind'].map(name=>({name,path:path.join(dir,name)}))});assert.equal(materials[0].error,'');assert.match(materials[0].text,/本人申请/);assert.match(materials[0].text,/末尾例外：监护人可代办/);assert.equal(materials[1].error,'');assert.match(materials[1].text,/最后一条例外：异地不适用/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+});

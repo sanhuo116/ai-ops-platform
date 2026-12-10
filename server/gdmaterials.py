@@ -30,6 +30,35 @@ for item in json.load(sys.stdin):
                 root=ET.fromstring(z.read('word/document.xml'))
                 text='\n'.join(''.join(n.itertext()) for n in root.iter('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t'))
             rows=[]
+        elif ext=='.xmind':
+            # XMind是结构化压缩包，直接读取主题与备注，无需提交人另行导出。
+            with zipfile.ZipFile(p) as z:
+                name='content.json' if 'content.json' in z.namelist() else 'content.xml'
+                if z.getinfo(name).file_size>10*1024*1024: raise ValueError('思维导图内容超过10MB，请按主题拆分')
+                content=z.read(name)
+                if name.endswith('.json'):
+                    lines=[]
+                    def topic(node,depth=0):
+                        if not isinstance(node,dict): return
+                        if node.get('title'): lines.append('  '*depth+str(node['title']))
+                        notes=node.get('notes',{})
+                        if isinstance(notes,dict):
+                            plain=notes.get('plain',{})
+                            if isinstance(plain,dict) and plain.get('content'): lines.append(str(plain['content']))
+                        children=node.get('children',{})
+                        if isinstance(children,dict):
+                            for group in children.values():
+                                if isinstance(group,list):
+                                    for child in group: topic(child,depth+1)
+                    sheets=json.loads(content)
+                    for sheet in sheets if isinstance(sheets,list) else [sheets]:
+                        if sheet.get('title'): lines.append(str(sheet['title']))
+                        topic(sheet.get('rootTopic',{}))
+                    text='\n'.join(lines)
+                else:
+                    root=ET.fromstring(content)
+                    text='\n'.join(''.join(n.itertext()) for n in root.iter() if n.tag.rsplit('}',1)[-1] in ('title','plain'))
+            rows=[]
         elif ext=='.pdf':
             from pypdf import PdfReader
             text='\n'.join(page.extract_text() or '' for page in PdfReader(p).pages); rows=[]

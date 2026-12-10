@@ -23,6 +23,7 @@ export function registerGdWorkflowRoutes(route,workflow,{ok,parseMultipartAll,cr
  }));
  route('GET',/^\/api\/gd\/orders$/,wrap((_m,_b,q)=>listOrders({limit:q.get('limit')||500}).map(o=>workflow.get(o.id))));
  route('GET',/^\/api\/gd\/orders\/([\w-]+)$/,wrap(m=>workflow.get(m[1])||(()=>{throw Error('工单不存在');})()));
+ route('POST',/^\/api\/gd\/orders\/([\w-]+)\/plan-preview$/,wrap((m,b,_q,req)=>workflow.preview(m[1],req.user,b)));
  route('PUT',/^\/api\/gd\/orders\/([\w-]+)\/plan$/,wrap((m,b,_q,req)=>workflow.save(m[1],req.user,b)));
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/analyze$/,wrap((m,b,_q,req)=>workflow.reanalyze(m[1],req.user,b.revision)));
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/confirm$/,wrap(async(m,b,_q,req)=>{const o=await workflow.confirm(m[1],req.user,b.revision);void workflow.tick();return o;}));

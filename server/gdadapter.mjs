@@ -12,7 +12,7 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
  function readTask(t){const r=lookup[t.module]?.(t.id);if(!r)return null;const failed=['failed','error','blocked'].includes(r.status)||(t.module==='kw'&&r.failed>0&&r.done+r.failed>=r.total);return{status:failed?'failed':['done','success'].includes(r.status)?'done':'running',error:r.error||r.stage_detail||'',botId:r.bot_id||'',prompt:r.prompt_text||'',delivery:{id:t.id,module:t.module,url:t.url,result:r.result||null,report:r.report_name||'',progress:r.progress}};}
 
  async function materialInput(op,order){
-  const attachments=fileIndexes(op.params.materialFiles).map(i=>order.attachments[i]);
+  const attachments=fileIndexes(op.params.materialFiles,order.attachments).map(i=>order.attachments[i]);
   const parsed=await extractMaterials({attachments});const bad=parsed.filter(x=>x.error);if(bad.length)throw Error(bad.map(x=>`${x.name}：${x.error}`).join('；'));return parsed;
  }
  async function preflight(order,plan){
@@ -48,7 +48,7 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
    return refs;
   }
   const p=op.params||{},kind=op.kind,refs=[];const dir=path.join(data,'gd-tasks',job.id);fs.mkdirSync(dir,{recursive:true});
-  const file=k=>order.attachments?.[Number(p[k])];const materials=fileIndexes(p.materialFiles).map(i=>order.attachments[i]);
+  const file=k=>order.attachments?.[Number(p[k])];const materials=fileIndexes(p.materialFiles,order.attachments).map(i=>order.attachments[i]);
   if(['ao','zj'].includes(kind)){const g=await checkBot(p.botId);if(!g.ok)throw Error(g.message);}
   const create=(module,id,fn)=>{if(!lookup[module](id)){s.db.exec('BEGIN IMMEDIATE');try{fn();s.db.exec('COMMIT');}catch(e){s.db.exec('ROLLBACK');throw e;}launch(module,id,false);}refs.push({id,module,url:taskUrl(module,id)});};
   const id=job.id;
@@ -63,7 +63,7 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
   }
   if(kind==='xj'){
    const def=templates[p.templateId];if(!def?.ready)throw Error('报告模板执行器不可用');
-   const files=fileIndexes(p.reportFiles).map(i=>order.attachments[i]).map(a=>({name:a.name,size:a.size,abs:a.path}));
+   const files=fileIndexes(p.reportFiles,order.attachments).map(i=>order.attachments[i]).map(a=>({name:a.name,size:a.size,abs:a.path}));
    create('xj',id,()=>xj.createRequest(id,{tenant:p.tenantName,scenario:order.media||'',templateId:p.templateId,template:def.name||p.templateId,skill:def.skill,taskName:`工单${order.id}`,periodStart:p.periodStart,periodEnd:p.periodEnd,period:'',remarks:p.remarks||order.requirements||'',files:JSON.stringify(files),tenantId:p.tenantId||null,metricsJson:p.metricsJson||null}));
   }
   if(kind==='zj'){

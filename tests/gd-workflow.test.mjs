@@ -50,3 +50,11 @@ test('旧版空操作工单启动后由系统重新分析，仍需提交人确�
  f.db.prepare('UPDATE gd_workflows SET plan=? WHERE order_id=?').run(JSON.stringify({operations:[],analysisError:'AI分析失败',gaps:['请重新分析']}),o.id);
  const stopFailed=f.service.start();await f.flush();stopFailed();assert.equal(analyses,2);f.db.close();
 });
+
+test('自动检查只读且沿用提交人权限，不改版本、不派单，保存时自动修复历史附件编号',async()=>{
+ const f=fixture();let o=await f.create();f.orders.set(o.id,{...f.orders.get(o.id),tenant_id:'67966',attachments:[{name:'知识库.xls'}]});
+ const plan={summary:'制作体验Agent',operations:[op('prompt',{materialFiles:'NaN,0'})]};const body={revision:o.workflow.revision,plan};
+ const preview=f.service.preview(o.id,submitter,body);assert.equal(preview.revision,1);assert.equal(preview.plan.operations[0].params.materialFiles,'0');assert.deepEqual(preview.plan.gaps,[]);assert.equal(f.service.get(o.id).workflow.revision,1);assert.equal(f.service.get(o.id).workflow.jobs.length,0);assert.equal(f.calls.length,0);
+ assert.throws(()=>f.service.preview(o.id,recipient,body),/仅工单提交人/);assert.throws(()=>f.service.preview(o.id,submitter,{...body,revision:999}),/已更新/);
+ o=f.service.save(o.id,submitter,body);assert.equal(o.workflow.plan.operations[0].params.materialFiles,'0');assert.equal(o.status,'awaiting_scope');assert.equal(o.workflow.jobs.length,0);f.db.close();
+});

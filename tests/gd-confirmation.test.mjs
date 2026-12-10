@@ -24,7 +24,7 @@ test('确认一次即保存并下发服务端最新版本；缺料、保存失�
  const calls=[],current={...order,workflow:{revision:7,plan:{operations:[{selected:true}],gaps:[]}}};
  const result=await confirmProposedPlan({dirty:true,order:current,save:async()=>{calls.push('save');return{...current,workflow:{...current.workflow,revision:8}}},confirm:async revision=>{calls.push(revision);return'processing'}});assert.equal(result,'processing');assert.deepEqual(calls,['save',8]);
  let dispatched=0;const confirm=async()=>{dispatched++};
- await assert.rejects(confirmProposedPlan({dirty:true,order:current,save:async()=>({...current,workflow:{...current.workflow,plan:{...current.workflow.plan,gaps:['缺少日期']}}}),confirm}),/缺少日期/);
+ await assert.rejects(confirmProposedPlan({dirty:true,order:current,save:async()=>({...current,workflow:{...current.workflow,plan:{...current.workflow.plan,gaps:['请补充期望交付日期']}}}),confirm}),/期望交付日期/);
  await assert.rejects(confirmProposedPlan({dirty:true,order:current,save:async()=>{throw Error('方案已更新')},confirm}),/方案已更新/);assert.equal(dispatched,0);
  await assert.rejects(confirmProposedPlan({dirty:false,order:current,confirm:async()=>{throw Error('方案已更新，请重新核对')}}),/重新核对/);
 });
@@ -38,10 +38,12 @@ test('工单页面五点理解与操作清单同区，移除手工选类型入�
  const dir=fs.mkdtempSync(path.resolve('data/diagnostics/gd-confirmation-ssr-'));
  try{
  execFileSync(path.resolve('node_modules/.bin/vite'),['build','--ssr','components/GdWorkflow.jsx','--outDir',dir],{stdio:'pipe'});
- const {default:GdWorkflow,HighlightedText}=await import(pathToFileURL(path.join(dir,'GdWorkflow.js')));
+ const {default:GdWorkflow,HighlightedText,GuidancePanel}=await import(pathToFileURL(path.join(dir,'GdWorkflow.js')));
  const plan=normalizePlan({summary:'制作体验Agent',operations:[{kind:'prompt',reason:'需要创建供客户体验的新Agent',params:{}}]},order);plan.gaps=validatePlan(order,plan);
  const html=renderToStaticMarkup(React.createElement(GdWorkflow,{order:{...order,status:'awaiting_scope',workflow:{revision:1,submitter_id:'account:owner',plan,jobs:[],notifications:[]}},user:{id:'owner'},onChange:()=>{}}));
  assert.ok(html.indexOf('工单信息')<html.indexOf('需求理解与操作确认'));assert.match(html,/一、需求目标/);assert.match(html,/五、交付与确认流程/);assert.match(html,/系统建议操作/);assert.match(html,/确认操作并下发工单/);assert.doesNotMatch(html,/添加其他操作|添加操作类型|aria-label="需求理解"/);assert.match(html,/<strong[^>]*>67966<\/strong>/);
+ const {explainGaps}=await import('../src/gdGuidance.js');const needs={...plan,operations:[{id:'op1',kind:'saas',selected:true,params:{botId:'6090720',tenantId:'279220',callSource:'fetch',days:0,table:'outbound'},dependsOn:[]}]};needs.gaps=validatePlan(order,needs);const issueHtml=renderToStaticMarkup(React.createElement(GuidancePanel,{issues:explainGaps(needs,order)}));assert.match(issueHtml,/怎么处理：/);assert.match(issueHtml,/举个例子：/);assert.match(issueHtml,/最近3天/);assert.match(issueHtml,/href="#gd-op1-days"/);assert.doesNotMatch(issueHtml,/NaN/);
+ const needsHtml=renderToStaticMarkup(React.createElement(GdWorkflow,{order:{...order,status:'needs_info',workflow:{revision:2,submitter_id:'account:owner',plan:needs,jobs:[],notifications:[]}},user:{id:'owner'},onChange:()=>{}}));assert.match(needsHtml,/id="gd-op1-days"/);assert.match(needsHtml,/保存草稿（可选）/);assert.match(needsHtml,/已带入的信息与其他参数/);
  const escaped=renderToStaticMarkup(React.createElement(HighlightedText,{order:{tenant_name:'A+[公司](测试)'},text:'A+[公司](测试) <script>alert(1)</script>'}));assert.match(escaped,/<strong[^>]*>A\+\[公司\]\(测试\)<\/strong>/);assert.doesNotMatch(escaped,/<script>/);assert.match(escaped,/&lt;script&gt;/);
  }finally{fs.rmSync(dir,{recursive:true,force:true})}
 });
