@@ -47,6 +47,7 @@ export function registerGdWorkflowRoutes(route,workflow,{ok,parseMultipartAll,cr
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/acceptance$/,wrap((m,b,_q,req)=>{const o=workflow.accept(m[1],req.user,b);void workflow.tick();return o;}));
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/reopen$/,wrap((m,_b,_q,req)=>workflow.reopen(m[1],req.user)));
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/resubmit$/,wrap((m,b,_q,req)=>workflow.resubmit(m[1],req.user,b.detail)));
+ route('POST',/^\/api\/gd\/orders\/([\w-]+)\/notification-identity\/resolve$/,wrap((m,_b,_q,req)=>workflow.refreshNotificationIdentity(m[1],req.user)));
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/notification-identity$/,wrap((m,b,_q,req)=>workflow.bind(m[1],req.user,b.openId)));
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/notifications-retry$/,wrap((m,_b,_q,req)=>workflow.retryNotifications(m[1],req.user)));
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/jobs\/([\w-]+)\/(deliver|retry)$/,wrap(async(m,b,_q,req)=>{const o=m[3]==='deliver'?workflow.manual(m[1],req.user,m[2],b):await workflow.retry(m[1],req.user,m[2]);void workflow.tick();return o;}));

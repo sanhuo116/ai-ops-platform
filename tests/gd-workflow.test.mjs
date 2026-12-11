@@ -2,12 +2,12 @@ import {test} from 'node:test';import assert from 'node:assert/strict';import {D
 import {createGdWorkflow} from '../server/gdworkflow.mjs';import {validatePlan} from '../server/gdplan.mjs';
 const submitter={id:'creator',name:'提交人'},recipient={id:'maker',name:'吉米'};
 const op=(kind='kw',params={questions:'如何办理\n要带什么'},id='op1')=>({id,kind,selected:true,params,dependsOn:[]});
-function fixture({operations=[op()],send,dispatch,analyze}={}){
+function fixture({operations=[op()],send,dispatch,analyze,resolveIdentity,verifyIdentity}={}){
  const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE gd_orders(id TEXT PRIMARY KEY,status TEXT)');
  const orders=new Map(),states=new Map(),sent=[],calls=[];
  const getOrder=id=>structuredClone(orders.get(id));
  const updateOrder=(id,p)=>{orders.set(id,{...orders.get(id),...p});db.prepare('UPDATE gd_orders SET status=? WHERE id=?').run(orders.get(id).status,id);return getOrder(id);};
- const config={db,getOrder,updateOrder,analyze:analyze||(async()=>({summary:'制作需求',operations,materials:[],gaps:[]})),dispatch:dispatch||(async({action,job,op})=>{calls.push({action,job:job.id,op});const t={id:job.id,module:op.kind,url:'/test'};if(action==='create')states.set(t.id,{status:'running'});return[t];}),readTask:t=>states.get(t.id),send:send||(async(target,text,key)=>{sent.push({target,text,key});return{ok:true,messageId:'om_'+key};}),resolveIdentity:async()=> 'ou_creator'};
+ const config={db,getOrder,updateOrder,analyze:analyze||(async()=>({summary:'制作需求',operations,materials:[],gaps:[]})),dispatch:dispatch||(async({action,job,op})=>{calls.push({action,job:job.id,op});const t={id:job.id,module:op.kind,url:'/test'};if(action==='create')states.set(t.id,{status:'running'});return[t];}),readTask:t=>states.get(t.id),send:send||(async(target,text,key)=>{sent.push({target,text,key});return{ok:true,messageId:'om_'+key};}),resolveIdentity:resolveIdentity||(async()=> 'ou_creator'),...(verifyIdentity?{verifyIdentity}:{})};
  const service=createGdWorkflow(config);
  async function create(id='gd1',user=submitter){const o={id,type:'话术制作',version:'saas',engine:'agent',receiver:'吉米',submitter:user.name,attachments:[],due_date:'2026-12-30',requirements:'制作咨询知识库',status:'analyzing'};orders.set(id,o);db.prepare('INSERT INTO gd_orders VALUES(?,?)').run(id,o.status);await service.init(id,user);await flush();return service.get(id);}
  async function flush(){for(let i=0;i<5;i++){await new Promise(r=>setImmediate(r));await service.tick();}}
@@ -84,4 +84,35 @@ test('人工质检接手后，优化不再消费旧失败自动任务的问题�
  const a=op('zj',{botId:'6090720',prompt:'依据',callSource:'upload',callFile:'0'},'qc'),b=op('ao',{botId:'6090720',mode:'draft',requirementBrief:'优化'},'improve');b.dependsOn=['qc'];
  const f=fixture({operations:[a,b]});try{const o=await f.create();f.orders.set(o.id,{...f.orders.get(o.id),attachments:[{name:'calls.jsonl',path:'/fixture'}]});await f.service.confirm(o.id,submitter,1);await f.flush();const id=f.calls[0].job;f.states.set(id,{status:'failed',delivery:{result:{issues:{issues:[{rule:'旧失败结果'}]}}}});await f.flush();f.service.takeover(o.id,recipient,id,'人工质检');f.service.manual(o.id,recipient,id,{botId:'6090720',artifactUrl:'https://example.test/report',detail:'人工检查发现需要完善身份说明'});await f.flush();assert.deepEqual(f.calls[1].op.params.qcProblems,[]);assert.match(f.calls[1].op.params.requirementBrief,/人工检查发现/);assert.deepEqual(f.calls[1].op.params.sourceTaskIds,['gd-manual:'+id]);
  }finally{f.db.close()}
+});
+
+
+test('已核对通知身份按账号和应用保存，跨工单和服务重建复用，不按显示名复用',async()=>{
+ let lookups=0;const f=fixture({resolveIdentity:async user=>{lookups++;return user.id==='creator'?'ou_creator':'ou_other';}});
+ try{await f.create('one');assert.equal(lookups,1);await f.create('two');assert.equal(lookups,1);
+ const restarted=createGdWorkflow(f.config);await restarted.confirm('two',submitter,1);assert.equal(lookups,1);
+ await f.create('three',{id:'other',name:submitter.name});assert.equal(lookups,2);assert.equal(f.service.get('three').workflow.submitter_open_id,'ou_other');
+ const anotherApp=createGdWorkflow({...f.config,notificationAppId:'another_app'});await anotherApp.refreshNotificationIdentity('one',submitter);assert.equal(lookups,3);
+ await f.flush();}finally{await f.flush();f.db.close();}
+});
+test('身份转换失败显示具体原因，保留方案且不派单；自动恢复刷新登录资料并补发失败通知',async()=>{
+ let ready=false,seen=[];const f=fixture({resolveIdentity:async u=>{seen.push(u);if(!ready)throw Object.assign(Error('通知服务缺少通讯录可见范围，请管理员检查'),{identityCode:'identity_permission',feishuCode:99991679});return 'ou_restored';}});
+ try{let o=await f.create();assert.equal(o.status,'awaiting_scope');assert.ok(o.workflow.notifications.every(n=>n.status==='failed'&&n.result.identityCode==='identity_permission'));
+ await assert.rejects(f.service.confirm(o.id,submitter,1),/通讯录可见范围/);assert.equal(f.calls.length,0);assert.equal(f.service.get(o.id).workflow.jobs.length,0);
+ await assert.rejects(f.service.refreshNotificationIdentity(o.id,{id:'other',name:'同名'}),/仅工单提交人/);
+ ready=true;const fresh={...submitter,email:'member@example.com',unionId:'on_verified'};await f.service.refreshNotificationIdentity(o.id,fresh);await f.flush();o=f.service.get(o.id);
+ assert.ok(seen.some(u=>u.unionId==='on_verified'));assert.equal(o.status,'awaiting_scope');assert.equal(o.workflow.revision,1);assert.ok(o.workflow.notifications.every(n=>n.status==='sent'));assert.ok(f.sent.every(n=>n.target==='ou_restored'));
+ const sent=f.sent.length;await f.service.retryNotifications(o.id,fresh);await f.flush();assert.equal(f.sent.length,sent);await f.service.confirm(o.id,fresh,1);await f.flush();assert.equal(f.calls.length,1);
+ }finally{await f.flush();f.db.close();}
+});
+test('管理员协助补录也核对本人，禁止绑定他人或跨应用ID；资料改变会重新解析',async()=>{
+ let calls=0;const f=fixture({resolveIdentity:async u=>{calls++;return u.email?'ou_updated':'ou_creator';},verifyIdentity:async(u,id)=>u.id==='creator'&&id==='ou_creator'});
+ try{const o=await f.create();await assert.rejects(f.service.bind(o.id,submitter,'ou_someoneelse'),/无法与当前登录账号核对/);await assert.rejects(f.service.bind(o.id,{id:'other'},'ou_creator'),/仅工单提交人/);
+ await f.service.bind(o.id,submitter,'ou_creator');await f.flush();const before=calls;await f.service.confirm(o.id,{...submitter,email:'updated@example.com'},1);await f.flush();assert.equal(calls,before+1);assert.equal(f.service.get(o.id).workflow.submitter_open_id,'ou_updated');
+ }finally{await f.flush();f.db.close();}
+});
+
+test('飞书返回跨应用错误后废弃缓存并重新解析，成功事件不重复投递',async()=>{
+ let resolved=0,first=true;const delivered=[];const f=fixture({resolveIdentity:async()=>++resolved===1?'ou_old':'ou_new',send:async(id,text,key)=>{if(first){first=false;return{ok:false,code:99992361,error:'cross app'};}delivered.push(key);return{ok:true,messageId:'om_'+key};}});
+ try{const o=await f.create();assert.ok(resolved>=2);assert.equal(f.service.get(o.id).workflow.submitter_open_id,'ou_new');await f.service.retryNotifications(o.id,submitter);await f.flush();assert.ok(f.service.get(o.id).workflow.notifications.every(n=>n.status==='sent'));assert.equal(new Set(delivered).size,delivered.length);}finally{await f.flush();f.db.close();}
 });

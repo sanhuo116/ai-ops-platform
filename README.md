@@ -307,3 +307,5 @@ DLC 任务失败会保留云端 `OutputMessage`；`-1` 不能单独作为瞬时�
 管理员可在本机终端运行 `python3 deploy/configure-llm.py` 录入 LLM 密钥（隐藏输入，写入系统钥匙串，service=`dsh-llm`、account=`BYAI_API_KEY`）；环境变量优先，兼容历史反置的钥匙串条目。录入后刷新环境健康页并手动重跑失败任务。Agent 质检引擎 `zhijian-all` 已随项目 `skills/` 分发，也可用 `ZHIJIAN_SKILL_DIR` 指定目录；更新后按 `deploy/requirements.txt` 安装依赖（含知识库解析所需的 pandas），运行 `node --test tests/zj-runtime.test.mjs` 验证内置场景与平台按天报告交付。详情见 [Agent 质检发布验证](docs/2026-12-09-agent-review-release.md)。
 
 关键词任务默认最多尝试 60 次，`KW_MAX_ATTEMPTS` 必须为正整数。自动重试和重启都保留累计次数，failed 不自动复活；用户手动重跑才重置预算。缺失 LLM 凭据或不可恢复的认证/网络错误直接终止，保留最后诊断。手工给定列表的纯本地适配不要求模型密钥。完整复核与未满足的外部条件见 [批量跑测复核记录](docs/2026-12-09-batch-review.md)。回归运行 `node --test tests/*.test.mjs`。
+
+工单提交人的飞书通知身份会按登录账号自动核对并转换，跨应用ID失败后继续union_id／邮箱路径，验证后的映射按账号与通知应用保存，后续工单复用。通知记录区可点击“自动识别并恢复通知”；普通提交人无需填写open_id。权限、授权、网络或未匹配原因分别展示，已保存方案无需重新提交；仅原提交人能恢复自己的通知身份，失败补发不自动确认下发。详见[通知身份修复](docs/2026-12-11-work-order-notification-identity.md)。

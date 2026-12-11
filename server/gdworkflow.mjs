@@ -5,16 +5,40 @@ import { inheritPlan } from '../src/gdOperationSpec.js';
 import { createHash } from 'node:crypto';
 import { GD_OPERATIONS, validatePlan, normalizeParams, extractMaterials } from './gdplan.mjs';
 import { resolveReceiverOpenId } from './gdnotify.mjs';
+import { GD_NOTIFICATION_APP } from './gdchannel.mjs';
 const json=v=>JSON.stringify(v), now=()=>new Date().toISOString();
 const fail=(msg,code=400)=>{throw Object.assign(Error(msg),{status:code});};
 const identity=u=>u?.id?`account:${u.id}`:null;
-export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readTask,send,resolveIdentity,resolveReceiver=resolveReceiverOpenId,preflight=async()=>{}}){
+export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readTask,send,resolveIdentity,resolveReceiver=resolveReceiverOpenId,preflight=async()=>{},verifyIdentity=async()=>false,notificationAppId=GD_NOTIFICATION_APP}){
  db.exec(`CREATE TABLE IF NOT EXISTS gd_workflows(order_id TEXT PRIMARY KEY,submitter_id TEXT NOT NULL,submitter_identity TEXT NOT NULL,submitter_open_id TEXT,plan TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,confirmed_revision INTEGER,receiver_review TEXT,acceptance TEXT,updated_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS gd_jobs(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,revision INTEGER NOT NULL,op_id TEXT NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL,tasks TEXT NOT NULL DEFAULT '[]',error TEXT,delivery TEXT,updated_at TEXT NOT NULL,UNIQUE(order_id,revision,op_id));
  CREATE TABLE IF NOT EXISTS gd_outbox(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,event TEXT NOT NULL,target TEXT NOT NULL,recipient TEXT,text TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,result TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);`);
  for(const [col,type] of [['execution_mode','TEXT'],['completed_at','TEXT']])if(!db.prepare('PRAGMA table_info(gd_jobs)').all().some(c=>c.name===col))db.exec(`ALTER TABLE gd_jobs ADD COLUMN ${col} ${type}`);
  db.exec(`CREATE TABLE IF NOT EXISTS gd_legacy_deliveries(order_id TEXT PRIMARY KEY,kind TEXT NOT NULL,delivery TEXT NOT NULL,updated_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS gd_delivery_files(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,job_id TEXT NOT NULL,name TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL,actor TEXT NOT NULL,created_at TEXT NOT NULL);`);
+ db.exec(`CREATE TABLE IF NOT EXISTS gd_notification_identities(account_id TEXT NOT NULL,app_id TEXT NOT NULL,fingerprint TEXT NOT NULL,open_id TEXT NOT NULL,verified_at TEXT NOT NULL,PRIMARY KEY(account_id,app_id));`);
+ const identityFingerprint=user=>createHash('sha256').update(json([user.id,String(user.email||'').trim().toLowerCase(),user.unionId||'',user.notificationOpenId||''])).digest('hex');
+ const identityFlights=new Map();
+ function saveIdentity(user,openId){
+  const account=identity(user),fingerprint=identityFingerprint(user);
+  db.prepare('INSERT INTO gd_notification_identities(account_id,app_id,fingerprint,open_id,verified_at) VALUES(?,?,?,?,?) ON CONFLICT(account_id,app_id) DO UPDATE SET fingerprint=excluded.fingerprint,open_id=excluded.open_id,verified_at=excluded.verified_at').run(account,notificationAppId,fingerprint,openId,now());
+  db.prepare('UPDATE gd_workflows SET submitter_open_id=? WHERE submitter_id=?').run(openId,account);
+  db.prepare("UPDATE gd_outbox SET recipient=?,status='pending',next_at=0 WHERE order_id IN (SELECT order_id FROM gd_workflows WHERE submitter_id=?) AND target='submitter' AND status IN ('pending','failed')").run(openId,account);
+ }
+ async function resolveSubmitter(o,user,force=false){
+  if(user){owner(o,user);db.prepare('UPDATE gd_workflows SET submitter_identity=? WHERE order_id=?').run(json(user),o.id);}
+  const current=user||JSON.parse(o.workflow.submitter_identity),account=identity(current),fingerprint=identityFingerprint(current);
+  const cached=db.prepare('SELECT * FROM gd_notification_identities WHERE account_id=? AND app_id=?').get(account,notificationAppId);
+  if(!force&&cached?.fingerprint===fingerprint){db.prepare('UPDATE gd_workflows SET submitter_open_id=? WHERE order_id=?').run(cached.open_id,o.id);return cached.open_id;}
+  const key=account+':'+fingerprint;
+  if(!identityFlights.has(key)){
+   const pending=(async()=>{const openId=await resolveIdentity(current);if(!/^ou_[a-zA-Z0-9]+$/.test(openId||''))throw Object.assign(Error('暂未匹配到你的飞书通知账号。请重新登录后重试；仍失败时请管理员核对账号绑定，无需重新提交工单。'),{identityCode:'identity_not_found'});return openId;})();
+   identityFlights.set(key,pending);void pending.finally(()=>identityFlights.delete(key)).catch(()=>{});
+  }
+  const openId=await identityFlights.get(key);
+  if(identityFingerprint(JSON.parse(get(o.id).workflow.submitter_identity))!==fingerprint)fail('登录身份信息已更新，请刷新后重试',409);
+  saveIdentity(current,openId);return openId;
+ }
  let jobsWorking=false,notificationsWorking=false;const analyzing=new Set();
  const get=id=>{const order=getOrder(id);if(!order)return null;const row=db.prepare('SELECT * FROM gd_workflows WHERE order_id=?').get(id);if(!row)return {...order,delivery_updated_at:db.prepare('SELECT updated_at FROM gd_legacy_deliveries WHERE order_id=?').get(id)?.updated_at||null};return {...order,workflow:{...row,plan:JSON.parse(row.plan),receiver_review:JSON.parse(row.receiver_review||'null'),acceptance:JSON.parse(row.acceptance||'null'),jobs:db.prepare('SELECT * FROM gd_jobs WHERE order_id=? AND revision=? ORDER BY rowid').all(id,row.revision).map(j=>({...j,tasks:JSON.parse(j.tasks),delivery:JSON.parse(j.delivery||'null')})),historyJobs:db.prepare('SELECT * FROM gd_jobs WHERE order_id=? AND revision!=? ORDER BY rowid').all(id,row.revision).map(j=>({...j,tasks:JSON.parse(j.tasks),delivery:JSON.parse(j.delivery||'null')})),notifications:db.prepare('SELECT * FROM gd_outbox WHERE order_id=? ORDER BY rowid DESC').all(id).map(n=>({...n,result:JSON.parse(n.result||'null')}))}};};
  const owner=(o,u)=>{if(!identity(u)||o.workflow.submitter_id!==identity(u))fail('仅工单提交人可以执行此操作',403);};
@@ -69,7 +93,7 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
   const gaps=validatePlan(o,o.workflow.plan);if(gaps.length)fail(gapSummary({...o.workflow.plan,gaps},o));
   await preflight(o,o.workflow.plan);
   const target=resolveReceiver(o.receiver).openId;if(!target)fail('接收人飞书身份未配置');
-  const sid=o.workflow.submitter_open_id||await resolveIdentity(JSON.parse(o.workflow.submitter_identity));if(!sid)fail('无法解析提交人的飞书身份，请在通知身份设置中补充本人当前应用open_id');
+  const sid=await resolveSubmitter(o,user);
   // 等待身份解析期间，其他请求可能修改方案，事务中再次校验版本和状态。
   return tx(()=>{o=get(id);if(o.workflow.confirmed_revision===+revision)return o;editable(o);if(o.workflow.revision!==+revision)fail('方案已更新，请重新确认',409);
    db.prepare('UPDATE gd_workflows SET submitter_open_id=?,confirmed_revision=?,updated_at=? WHERE order_id=?').run(sid,revision,now(),id);
@@ -116,7 +140,8 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
   phase(id,'processing','接收人发起返工或重试，完成后重新确认');return get(id);
  }
  function resubmit(id,user,detail){const o=get(id);receiver(o,user);if(o.status!=='rework')fail('当前工单不是返工状态',409);if(o.workflow.jobs.some(j=>j.status!=='done'))fail('仍有未完成操作');if(!String(detail||'').trim())fail('请说明返工处理结果');phase(id,'awaiting_receiver',`返工处理完成：${detail}`);queue(get(id),'receiver_review','receiver','📦 返工交付待确认',now());return get(id);}
- function bind(id,user,openId){const o=get(id);owner(o,user);if(!/^ou_[a-zA-Z0-9]+$/.test(openId||''))fail('请填写当前通知应用的本人open_id');db.prepare('UPDATE gd_workflows SET submitter_open_id=? WHERE order_id=?').run(openId,id);db.prepare("UPDATE gd_outbox SET recipient=?,status='pending',next_at=0 WHERE order_id=? AND target='submitter' AND status!='sent'").run(openId,id);return get(id);}
+ async function bind(id,user,openId){const o=get(id);owner(o,user);if(!/^ou_[a-zA-Z0-9]+$/.test(openId||''))fail('请填写通知应用中本人的有效ID');if(!await verifyIdentity(user,openId))fail('该通知身份无法与当前登录账号核对，请使用自动识别或联系管理员；不能绑定其他人的身份');db.prepare('UPDATE gd_workflows SET submitter_identity=? WHERE order_id=?').run(json(user),id);saveIdentity(user,openId);void tick();return get(id);}
+ async function refreshNotificationIdentity(id,user){const o=get(id);owner(o,user);await resolveSubmitter(o,user,true);void tick();return get(id);}
  function reopen(id,user){
   const o=get(id);owner(o,user);if(!['rework','task_failed'].includes(o.status))fail('仅返工或失败工单可调整方案',409);
   if(o.workflow.jobs.some(j=>['dispatching','running'].includes(j.status)||j.tasks.some(t=>readTask(t)?.status==='running')))fail('仍有任务执行中，请结束后再调整范围',409);
@@ -125,7 +150,7 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
   plan.gaps=validatePlan(o,plan);
   tx(()=>{db.prepare('UPDATE gd_workflows SET plan=?,revision=revision+1,confirmed_revision=NULL,receiver_review=NULL,acceptance=NULL,updated_at=? WHERE order_id=?').run(json(plan),now(),id);phase(id,'needs_info','范围调整中，原交付物保留；请提交人重新确认后下发');queue(get(id),'scope_reopened','receiver','📋 工单退回重新确认范围，原交付物已保留');});return get(id);
  }
- function retryNotifications(id,user){const o=get(id);if(!o.workflow)fail('历史工单请使用原补发入口');if(o.workflow.submitter_id!==identity(user))receiver(o,user);db.prepare("UPDATE gd_outbox SET status='pending',next_at=0 WHERE order_id=? AND status='failed'").run(id);void tick();return get(id);}
+ async function retryNotifications(id,user){const o=get(id);if(!o.workflow)fail('历史工单请使用原补发入口');if(o.workflow.submitter_id!==identity(user))receiver(o,user);else await resolveSubmitter(o,user,true);db.prepare("UPDATE gd_outbox SET status='pending',next_at=0 WHERE order_id=? AND status='failed'").run(id);void tick();return get(id);}
  async function processJobs(){const rows=db.prepare("SELECT * FROM gd_jobs WHERE status IN ('waiting','dispatching','running') ORDER BY rowid").all();
   for(const j of rows){const o=get(j.order_id);if(!['processing','task_failed'].includes(o?.status)||j.revision!==o.workflow.revision)continue;const op=o.workflow.plan.operations.find(x=>x.id===j.op_id);try{
    if(j.status==='running'){const tasks=JSON.parse(j.tasks);const states=tasks.map(t=>readTask(t));if(states.some(x=>!x))throw Error('关联任务不存在，请联系接收人核查');if(states.some(x=>x.status==='failed'))throw Error(states.filter(x=>x.status==='failed').map(x=>x.error||'自动化任务失败').join('；'));if(states.length&&states.every(x=>x.status==='done'))db.prepare("UPDATE gd_jobs SET status='done',execution_mode='automatic',completed_at=COALESCE(completed_at,?),delivery=?,updated_at=? WHERE id=?").run(now(),json(states.map(x=>x.delivery||null)),now(),j.id);continue;}
@@ -138,11 +163,17 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
   for(const row of db.prepare("SELECT order_id FROM gd_workflows WHERE confirmed_revision IS NOT NULL").all()){const o=get(row.order_id);if(!['processing','task_failed'].includes(o?.status))continue;const jobs=o.workflow.jobs;if(jobs.some(j=>j.status==='failed')){if(o.status!=='task_failed'){phase(o.id,'task_failed','部分任务失败，请接收人查看并重试');queue(get(o.id),'task_failed','receiver','⚠️ 工单自动化任务失败',now());}}else if(jobs.length&&jobs.every(j=>j.status==='done')){phase(o.id,'awaiting_receiver','全部操作已完成，先由接收人检查交付');queue(get(o.id),'receiver_review','receiver','📦 自动化及人工操作已完成，请先确认交付',now());}}
  }
  async function processNotifications(){const rows=db.prepare("SELECT * FROM gd_outbox WHERE status IN ('pending','failed','sending') AND next_at<=? ORDER BY rowid LIMIT 4").all(Date.now());
-  for(const n of rows){const current=get(n.order_id);if(['scope_ready','analysis_failed'].includes(n.event)&&current?.workflow?.confirmed_revision){db.prepare("UPDATE gd_outbox SET status='superseded',updated_at=? WHERE id=?").run(now(),n.id);continue;}let recipient=n.recipient;
-   if(!recipient&&n.target==='submitter'){const w=get(n.order_id)?.workflow;recipient=w?.submitter_open_id||await resolveIdentity(JSON.parse(w.submitter_identity));if(recipient){db.prepare('UPDATE gd_workflows SET submitter_open_id=? WHERE order_id=?').run(recipient,n.order_id);db.prepare('UPDATE gd_outbox SET recipient=? WHERE id=?').run(recipient,n.id);}}
+  for(const n of rows){const current=get(n.order_id);if(['scope_ready','analysis_failed'].includes(n.event)&&current?.workflow?.confirmed_revision){db.prepare("UPDATE gd_outbox SET status='superseded',updated_at=? WHERE id=?").run(now(),n.id);continue;}let recipient=n.recipient,result;
    db.prepare("UPDATE gd_outbox SET status='sending',attempts=attempts+1,updated_at=? WHERE id=?").run(now(),n.id);
-   let result;try{result=recipient?await send(recipient,n.text,n.id):{ok:false,error:'无法解析收件人的飞书身份，请配置当前应用本人open_id'};}catch(e){result={ok:false,error:String(e.message)};}
+   try{
+    if(n.target==='submitter')recipient=await resolveSubmitter(current);
+    result=recipient?await send(recipient,n.text,n.id):{ok:false,error:'通知接收人尚未配置，请联系管理员检查账号映射'};
+   }catch(e){result={ok:false,error:String(e.message),identityCode:e.identityCode||null,code:e.feishuCode||null,identityAttempts:e.identityAttempts||[]};}
    const delay=[5000,15000,60000,300000,1800000][Math.min(n.attempts,4)];
+   if(!result.ok&&[99992361,99992362].includes(Number(result.code))&&n.target==='submitter'){
+    db.prepare('DELETE FROM gd_notification_identities WHERE account_id=? AND app_id=?').run(current.workflow.submitter_id,notificationAppId);
+    db.prepare('UPDATE gd_workflows SET submitter_open_id=NULL WHERE submitter_id=?').run(current.workflow.submitter_id);recipient=null;
+   }
    db.prepare('UPDATE gd_outbox SET status=?,recipient=?,result=?,next_at=?,updated_at=? WHERE id=?').run(result.ok?'sent':'failed',recipient||null,json(result),result.ok?0:Date.now()+delay,now(),n.id);
   }
  }
@@ -197,5 +228,5 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
   const timer=setInterval(()=>void tick(),2000);timer.unref();return()=>clearInterval(timer);
  }
 
- return {deliverables,analytics,takeover,deliveryContext,registerDeliveryFiles,deliveryFiles,deliveryFile,get,init,save,preview,reanalyze,confirm,review,accept,manual,retry,resubmit,bind,reopen,retryNotifications,tick,start};
+ return {deliverables,analytics,takeover,deliveryContext,registerDeliveryFiles,deliveryFiles,deliveryFile,get,init,save,preview,reanalyze,confirm,review,accept,manual,retry,resubmit,bind,reopen,retryNotifications,refreshNotificationIdentity,tick,start};
 }

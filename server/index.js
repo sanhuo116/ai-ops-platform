@@ -1606,7 +1606,7 @@ import { createGdWorkflow } from './gdworkflow.mjs';
 import { createGdAdapter } from './gdadapter.mjs';
 import { registerGdWorkflowRoutes } from './gdroutes.mjs';
 import { analyzeOrder } from './gdplan.mjs';
-import { sendWorkflowText, resolveWorkflowIdentity, resolveWorkflowReceiver, notifyLegacyOrderDone as notifyOrderDone } from './gdchannel.mjs';
+import { sendWorkflowText, resolveWorkflowIdentityOrThrow, verifyWorkflowIdentity, resolveWorkflowReceiver, notifyLegacyOrderDone as notifyOrderDone } from './gdchannel.mjs';
 const gdAdapter = createGdAdapter({ templates: TEMPLATE_EXEC, checkBot: checkLlmBot,
   checkRuleBot: async id => {const g=await checkLlmBot(id);return g.reason==='rule_bot'?{ok:true}:g.ok?{ok:false,message:`bot ${id} 是Agent，请使用Agent质检或自动优化`}:g;},
   launch(module, id, retry, force=false) {
@@ -1636,7 +1636,7 @@ const gdAdapter = createGdAdapter({ templates: TEMPLATE_EXEC, checkBot: checkLlm
   }
 
 });
-const gdWorkflow = createGdWorkflow({db,getOrder:getGdOrder,updateOrder:updateGdOrder,analyze:analyzeOrder,...gdAdapter,send:sendWorkflowText,resolveIdentity:resolveWorkflowIdentity,resolveReceiver:resolveWorkflowReceiver});
+const gdWorkflow = createGdWorkflow({db,getOrder:getGdOrder,updateOrder:updateGdOrder,analyze:analyzeOrder,...gdAdapter,send:sendWorkflowText,resolveIdentity:resolveWorkflowIdentityOrThrow,verifyIdentity:verifyWorkflowIdentity,resolveReceiver:resolveWorkflowReceiver});
 registerGdWorkflowRoutes(route,gdWorkflow,{ok,parseMultipartAll,createOrder:createGdOrder,getOrder:getGdOrder,listOrders:listGdOrders,updateOrder:updateGdOrder,uploadDir:GD_UPLOAD});
 gdWorkflow.start();
 
