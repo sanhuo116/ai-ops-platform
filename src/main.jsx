@@ -1,5 +1,5 @@
 import { apiFetch, appPath } from './platform.js'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useState, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Routes, Route, NavLink, Navigate, useLocation } from 'react-router-dom'
 import { LayoutDashboard, KeyRound, MessageSquarePlus, Library, Layers, Inbox, FolderOpen, Package, Upload, FileCheck, ClipboardList, FileBarChart2, ChevronDown, ScanSearch, SlidersHorizontal, Sparkles, ListChecks, ShieldCheck, FileText, Bot, FilePlus2, FlaskConical , GitBranch, BookOpen } from 'lucide-react'
@@ -27,6 +27,7 @@ import XsTasks, { XsTaskDetail } from './pages/XsTasks.jsx'
 import GdNew from './pages/GdNew.jsx'
 import GdOrders from './pages/GdOrders.jsx'
 import GdAnalytics from './pages/GdAnalytics.jsx'
+const Feedback = lazy(() => import('./pages/Feedback.jsx'))
 import DemoNew from './pages/DemoNew.jsx'
 import DemoTasks, { DemoTaskDetail } from './pages/DemoTasks.jsx'
 import { LtSubmitForm, LtTasksList } from './pages/Leitu.jsx'
@@ -256,11 +257,15 @@ function Shell({ children }) {
           </div>
           <EnvironmentBadge />
         </div>
+        <div className="px-3 py-3 border-t border-sidebar-border">
+          <NavLink to="/feedback" className={({isActive})=>`flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition ${isActive?'bg-sidebar-accent text-sidebar-accent-foreground font-medium':'text-muted-foreground hover:bg-secondary hover:text-foreground'}`}><MessageSquarePlus size={16}/><span>问题反馈</span></NavLink>
+        </div>
       </aside>
       <div className="flex-1 flex flex-col min-w-0">
         <header className="h-14 border-b border-border bg-card/85 backdrop-blur flex items-center justify-between px-6">
-          <div className="text-[13px] text-muted-foreground">政企 AI 外呼 · 话术质量运营</div>
+          <div className="hidden sm:block text-[13px] text-muted-foreground">政企 AI 外呼 · 话术质量运营</div>
           <div className="flex items-center gap-3 text-sm text-muted-foreground">
+            <NavLink to="/feedback" className="lg:hidden text-xs text-primary">问题反馈</NavLink>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-success inline-block" />
               {user?.name || 'AI 运营中心'}
@@ -311,6 +316,7 @@ createRoot(document.getElementById('root')).render(
         <Route path="/gd/new" element={<GdNew />} />
         <Route path="/gd/orders" element={<GdOrders />} />
         <Route path="/gd/analytics" element={<GdAnalytics />} />
+        <Route path="/feedback" element={<Suspense fallback={<div className="p-6 text-sm text-muted-foreground">正在打开问题反馈…</div>}><Feedback /></Suspense>} />
         <Route path="/xj/submit" element={<XjSubmit />} />
         <Route path="/xj/reports" element={<XjReports />} />
         <Route path="/tasks" element={<Tasks />} />

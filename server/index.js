@@ -1,3 +1,4 @@
+import { createFeedbackService, registerFeedbackRoutes } from './feedback.mjs';
 import { parseMultipartAll } from './multipart.mjs';
 import { reportRange } from './xjrange.mjs';
 // server/index.js —— 平台 HTTP 服务：API + 静态资源 + 任务队列
@@ -1081,6 +1082,7 @@ const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'applic
 const ok = (data, code = 200) => ({ __json: true, code, data });
 const bad = msg => ({ __json: true, code: 400, data: { error: msg } });
 registerReviewRoutes(route, optimizationReview, { ok, bad });
+registerFeedbackRoutes(route,createFeedbackService(db),{ok});
 const notFound = msg => ({ __json: true, code: 404, data: { error: msg } });
 
 // ---------- 静态资源 ----------
