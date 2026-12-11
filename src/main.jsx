@@ -26,7 +26,7 @@ import XsNew from './pages/XsNew.jsx'
 import XsTasks, { XsTaskDetail } from './pages/XsTasks.jsx'
 import GdNew from './pages/GdNew.jsx'
 import GdOrders from './pages/GdOrders.jsx'
-import GdAnalytics from './pages/GdAnalytics.jsx'
+const GdAnalytics = lazy(() => import('./pages/GdAnalytics.jsx'))
 const Feedback = lazy(() => import('./pages/Feedback.jsx'))
 import DemoNew from './pages/DemoNew.jsx'
 import DemoTasks, { DemoTaskDetail } from './pages/DemoTasks.jsx'
@@ -315,7 +315,7 @@ createRoot(document.getElementById('root')).render(
         <Route path="/" element={<TaskSubmit />} />
         <Route path="/gd/new" element={<GdNew />} />
         <Route path="/gd/orders" element={<GdOrders />} />
-        <Route path="/gd/analytics" element={<GdAnalytics />} />
+        <Route path="/gd/analytics" element={<Suspense fallback={<div className="p-6 text-sm text-muted-foreground">正在打开工单分析…</div>}><GdAnalytics /></Suspense>} />
         <Route path="/feedback" element={<Suspense fallback={<div className="p-6 text-sm text-muted-foreground">正在打开问题反馈…</div>}><Feedback /></Suspense>} />
         <Route path="/xj/submit" element={<XjSubmit />} />
         <Route path="/xj/reports" element={<XjReports />} />
