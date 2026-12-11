@@ -9,7 +9,7 @@ const TEMPLATES = [
     id: 'saas-general', scenario: '语音 - SaaS', name: '通用模板',
     desc: '适用于语音 SaaS 场景', skill: 'saas-xunjian-tongyong', ready: true,
     inputKind: 'calls',
-    hint: '上传外呼通话记录，或填租户号+报告周期自动取数',
+    hint: '选择呼入或外呼；上传记录，或填租户号+报告周期自动取数',
   },
   {
     id: 'hangzhou-shebao', scenario: '文本', name: '杭州社保',
@@ -51,6 +51,8 @@ export default function XjSubmit() {
   const [remarks, setRemarks] = useState('')
   const [files, setFiles] = useState([])
   const [tenantId, setTenantId] = useState('')
+  const [table, setTable] = useState('')
+  const [botId, setBotId] = useState('')
   const [metricsJson, setMetricsJson] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [toast, setToast] = useState(null)
@@ -111,6 +113,7 @@ export default function XjSubmit() {
     const nSheet = files.filter(f => /\.(xlsx|xls|csv)$/i.test(f.name)).length
     const nJson = files.filter(f => /\.json$/i.test(f.name)).length
     if (tpl.inputKind === 'calls') {
+      if(!table)return showToast('请选择通话方向：用户打进来选呼入，机器人主动拨打选外呼', 'err')
       // 数据来源二选一：租户号+报告周期自动取数（qushu-xunjian） 或 上传通话记录
       if (!files.length) {
         if (!/^\d+$/.test(tenantId.trim())) return showToast('未上传通话记录时，请填写租户号（数字）以便自动取数', 'err')
@@ -129,7 +132,7 @@ export default function XjSubmit() {
       tenant: tenant.trim(), scenario, templateId: tpl.id, template: tpl.name,
       skill: tpl.skill, taskName: `${tpl.name}巡检`,
       periodStart: start, periodEnd: end, remarks: remarks.trim(),
-      tenantId: tenantId.trim(),
+      tenantId: tenantId.trim(), table, botId:botId.trim(),
       metricsJson: metricsJson.trim() || undefined,
     }
     const fd = new FormData()
@@ -255,6 +258,15 @@ export default function XjSubmit() {
             {/* 指标输入（杭州社保 / 文本项目） */}
             {tplMetrics && (
               <fieldset>
+                <div className="grid sm:grid-cols-2 gap-3 mb-4">
+                  <label className="text-sm">通话方向 <span className="text-destructive">*</span>
+                    <select value={table} onChange={e=>setTable(e.target.value)} className="input w-full mt-1">
+                      <option value="">请选择通话方向</option><option value="inbound">呼入：用户打进来</option><option value="outbound">外呼／呼出：机器人主动拨打</option>
+                    </select>
+                  </label>
+                  <label className="text-sm">目标Bot ID（选填）<input value={botId} onChange={e=>setBotId(e.target.value.replace(/[^\d]/g,''))} placeholder="留空取整个租户；指定机器人时填写Bot ID" className="input w-full mt-1" /></label>
+                </div>
+                <p className="text-xs text-muted-foreground mb-3">呼入与外呼分别取数；同时巡检两种方向时，请分别提交两项任务。上传文件也应与所选方向一致。</p>
                 <legend className="text-sm font-medium mb-2.5">巡检指标 <span className="text-destructive">*</span>
                   <span className="ml-2 text-xs font-normal text-muted-foreground">JSON 格式；{tpl.inputKind === 'metrics-images' ? '杭州社保另需上传模板与截图' : '也可上传 .json 文件'}</span>
                 </legend>
@@ -276,6 +288,15 @@ export default function XjSubmit() {
             {/* 数据来源：自动取数（租户号+报告周期） 或 上传 */}
             {tplShowFetch && (
               <fieldset>
+                <div className="grid sm:grid-cols-2 gap-3 mb-4">
+                  <label className="text-sm">通话方向 <span className="text-destructive">*</span>
+                    <select value={table} onChange={e=>setTable(e.target.value)} className="input w-full mt-1">
+                      <option value="">请选择通话方向</option><option value="inbound">呼入：用户打进来</option><option value="outbound">外呼／呼出：机器人主动拨打</option>
+                    </select>
+                  </label>
+                  <label className="text-sm">目标Bot ID（选填）<input value={botId} onChange={e=>setBotId(e.target.value.replace(/[^\d]/g,''))} placeholder="留空取整个租户；指定机器人时填写Bot ID" className="input w-full mt-1" /></label>
+                </div>
+                <p className="text-xs text-muted-foreground mb-3">呼入与外呼分别取数；同时巡检两种方向时，请分别提交两项任务。上传文件也应与所选方向一致。</p>
                 <legend className="text-sm font-medium mb-2.5">通话数据来源 <span className="text-destructive">*</span>
                   <span className="ml-2 text-xs font-normal text-muted-foreground">二选一：按租户号+报告周期自动取数（推荐） / 上传通话记录</span>
                 </legend>
@@ -287,7 +308,7 @@ export default function XjSubmit() {
                       className="w-full rounded-lg border border-input bg-card px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-ring" />
                   </label>
                   <div className="text-[11px] text-muted-foreground leading-5 pb-1">
-                    填写租户号后，系统按上方报告起止日期读取外呼明细（含首尾两天），支持单日、任意天数及跨月，逐日核对行数。
+                    系统按所选通话方向、租户、Bot和报告起止日期取数（含首尾两天），支持单日、任意天数及跨月，逐日核对行数。
                   </div>
                 </div>
               </fieldset>

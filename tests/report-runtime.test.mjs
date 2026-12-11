@@ -23,7 +23,7 @@ test('四类报告通过真实执行器生成，种子导入幂等且业务库�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-report-test-'));
   try {
     fs.mkdirSync(path.join(dir, 'server'));
-    for (const f of ['store.mjs', 'xjstore.mjs', 'xjrunner.mjs', 'xjrange.mjs', 'skillpaths.mjs']) {
+    for (const f of ['calldirection.mjs', 'store.mjs', 'xjstore.mjs', 'xjrunner.mjs', 'xjrange.mjs', 'skillpaths.mjs']) {
       fs.copyFileSync(path.join(root, 'server', f), path.join(dir, 'server', f));
     }
     for (const name of ['skills', 'seed']) fs.symlinkSync(path.join(root, name), path.join(dir, name), 'dir');
@@ -44,7 +44,7 @@ test('四类报告通过真实执行器生成，种子导入幂等且业务库�
       for (const [templateId, input] of Object.entries(fixture)) {
         const id = 'smoke-' + templateId;
         createRequest(id, {
-          tenant: '适配验证', scenario: '测试', templateId, template: templateId,
+          callDirection: 'outbound', tenant: '适配验证', scenario: '测试', templateId, template: templateId,
           skill: TEMPLATE_EXEC[templateId].skill, taskName: '合成输入验证',
           periodStart: '2026-10-01', periodEnd: '2026-10-31', period: '', remarks: '',
           files: JSON.stringify(input.files), metricsJson: input.metrics ? JSON.stringify(input.metrics) : null,

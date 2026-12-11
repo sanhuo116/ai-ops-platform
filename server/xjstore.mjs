@@ -30,6 +30,8 @@ CREATE INDEX IF NOT EXISTS idx_xj_req_tenant ON xj_requests(tenant);
 
 // 取数链路字段（qushu-xunjian）：租户号 + 月份 + 取数产物（兼容既有库增量加列）
 for (const [col, ddl] of [
+  ['call_direction', 'TEXT'], // 老任务保持NULL，不猜测历史方向
+  ['bot_id', 'TEXT'],
   ['tenant_id', 'TEXT'],        // 租户号（DLC company_id），如 97714
   ['period_ym', 'TEXT'],        // 月份 yyyyMM，如 202610
   ['fetch_path', 'TEXT'],       // 取数产出的 Excel 相对路径
@@ -46,17 +48,17 @@ export function createRequest(id, data) {
   db.prepare(`
     INSERT INTO xj_requests (id, tenant, scenario, template_id, template, skill, task_name,
       period_start, period_end, period, remarks, status, stage, files, created_at, updated_at,
-      tenant_id, period_ym, metrics_json)
+      tenant_id, period_ym, metrics_json, call_direction, bot_id)
     VALUES (@id, @tenant, @scenario, @templateId, @template, @skill, @taskName,
       @periodStart, @periodEnd, @period, @remarks, 'processing', 'queued', @files, @t, @t,
-      @tenantId, @periodYm, @metricsJson)
-  `).run({ tenantId: null, periodYm: null, metricsJson: null, ...data, id, t: now() });
+      @tenantId, @periodYm, @metricsJson, @callDirection, @botId)
+  `).run({ tenantId: null, periodYm: null, metricsJson: null, callDirection: null, botId: null, ...data, id, t: now() });
   return getRequest(id);
 }
 
 export function updateRequest(id, fields) {
   const allowed = ['status', 'stage', 'error', 'report_path', 'report_name', 'executor_log', 'period',
-    'fetch_path', 'fetch_rows', 'fetch_log'];
+    'fetch_path', 'fetch_rows', 'fetch_log', 'call_direction'];
   const keys = Object.keys(fields).filter(k => allowed.includes(k));
   if (!keys.length) return;
   db.prepare(`UPDATE xj_requests SET ${keys.map(k => `${k} = @${k}`).join(', ')}, updated_at = @t WHERE id = @id`)

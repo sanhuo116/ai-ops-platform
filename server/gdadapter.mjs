@@ -1,4 +1,5 @@
 // 调用现有存储与执行器。任务ID确定化：断电后同一确认版本不会重复创建业务任务。
+import {requireCallDirection} from './calldirection.mjs';
 import fs from 'node:fs';import path from 'node:path';
 import * as s from './store.mjs';import * as demo from './demostore.mjs';import * as xs from './xsstore.mjs';import * as ao from './aostore.mjs';import * as zj from './zjstore.mjs';import * as xj from './xjstore.mjs';
 import {parseCallFile} from './callfile.mjs';import {fileIndexes,parseArray,extractMaterials} from './gdplan.mjs';
@@ -62,9 +63,10 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
    for(let off=0;off<kb.length;off+=size){const items=kb.slice(off,off+size),tid=`${id}_${off/size}`;const d=path.join(data,'xs-tasks',tid);fs.mkdirSync(d,{recursive:true});fs.writeFileSync(path.join(d,'kb.json'),JSON.stringify(items));create('xs',tid,()=>xs.createXsTask(tid,{name:`工单${order.id}`,tenantId:p.tenantId,botId:p.botId,scene:p.scene,sceneLabel:scene.label,perKb,kbCount:items.length,needTotal:items.length*perKb,params:{kb:items,source:`gd:${order.id}`}}));}
   }
   if(kind==='xj'){
+   if(p.templateId==='saas-general')requireCallDirection(p.table);
    const def=templates[p.templateId];if(!def?.ready)throw Error('报告模板执行器不可用');
    const files=fileIndexes(p.reportFiles,order.attachments).map(i=>order.attachments[i]).map(a=>({name:a.name,size:a.size,abs:a.path}));
-   create('xj',id,()=>xj.createRequest(id,{tenant:p.tenantName,scenario:order.media||'',templateId:p.templateId,template:def.name||p.templateId,skill:def.skill,taskName:`工单${order.id}`,periodStart:p.periodStart,periodEnd:p.periodEnd,period:'',remarks:p.remarks||order.requirements||'',files:JSON.stringify(files),tenantId:p.tenantId||null,metricsJson:p.metricsJson||null}));
+   create('xj',id,()=>xj.createRequest(id,{tenant:p.tenantName,scenario:order.media||'',templateId:p.templateId,template:def.name||p.templateId,skill:def.skill,taskName:`工单${order.id}`,periodStart:p.periodStart,periodEnd:p.periodEnd,period:'',remarks:p.remarks||order.requirements||'',files:JSON.stringify(files),tenantId:p.tenantId||null,callDirection:p.table||null,botId:p.botId||null,metricsJson:p.metricsJson||null}));
   }
   if(kind==='zj'){
    let kbPath='';
@@ -72,17 +74,17 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
     kbPath=path.join(dir,'knowledge.xlsx');
     await new Promise((resolve,reject)=>{const child=spawn(pythonBin(),[fileURLToPath(new URL('./gdmaterials.py',import.meta.url)),'--kb-xlsx',kbPath],{stdio:['pipe','pipe','pipe']});let err='';child.stdout.resume();child.stderr.on('data',b=>err+=b);const timer=setTimeout(()=>child.kill(),30000);child.on('error',reject);child.on('close',code=>{clearTimeout(timer);code?reject(Error('知识库标准化失败：'+err.slice(-300))):resolve();});child.stdin.end(JSON.stringify([{...file('kbFile'),index:0}]));});
    }
-   const params={prompt:p.prompt||'',kbBase64:kbPath?fs.readFileSync(kbPath).toString('base64'):'',companyId:p.tenantId||'',days:+p.days,table:p.table,callSource:p.callSource,customRules:parseArray(p.customRules),source:`gd:${order.id}`};
+   const params={prompt:p.prompt||'',kbBase64:kbPath?fs.readFileSync(kbPath).toString('base64'):'',companyId:p.tenantId||'',days:+p.days,table:p.callSource==='fetch'?requireCallDirection(p.table):p.table,callSource:p.callSource,customRules:parseArray(p.customRules),source:`gd:${order.id}`};
    if(p.callSource==='upload'){params.uploadFile=file('callFile').path;params.uploadName=file('callFile').name;}
    create('zj',id,()=>{zj.createZjTask(id,p.botId,params,order.submitter);fs.mkdirSync(path.join(data,'zj-tasks',id),{recursive:true});});
   }
   if(kind==='ao'){
    const awaitedMaterials=await materialInput(op,order);
    const pending=path.join(data,'ao-uploads',id);fs.mkdirSync(pending,{recursive:true});const files=materials.map((a,i)=>{const stored=`${id}_${i}${path.extname(a.path)}`;fs.copyFileSync(a.path,path.join(pending,stored));return{stored,name:a.name};});
-   create('ao',id,()=>ao.createAoTask(id,{name:`工单${order.id}`,mode:p.mode,botId:p.botId,tenantId:p.tenantId||'',params:{files,requirementBrief:p.requirementBrief,qcProblems:p.qcProblems||[],sourceTaskIds:p.sourceTaskIds||[],gdMaterials:awaitedMaterials,mode:p.mode,source:`gd:${order.id}`} }));
+   create('ao',id,()=>ao.createAoTask(id,{name:`工单${order.id}`,mode:p.mode,botId:p.botId,tenantId:p.tenantId||'',params:{files,requirementBrief:p.requirementBrief,qcProblems:p.qcProblems||[],sourceTaskIds:p.sourceTaskIds||[],gdMaterials:awaitedMaterials,days:+p.days||7,periodStart:p.periodStart||'',periodEnd:p.periodEnd||'',table:p.mode==='called'?requireCallDirection(p.table):p.table,mode:p.mode,source:`gd:${order.id}`} }));
   }
   if(kind==='saas'){
-   const params={days:+p.days||30,useSeed:false,table:p.table||'outbound',companyId:p.tenantId||'',minDuration:+p.minDuration||0,callSource:p.callSource,source:`gd:${order.id}`};
+   const params={days:+p.days||30,useSeed:false,table:p.callSource==='fetch'?requireCallDirection(p.table):p.table,companyId:p.tenantId||'',minDuration:+p.minDuration||0,callSource:p.callSource,source:`gd:${order.id}`};
    if(p.callSource==='upload'){const dest=path.join(data,'tasks',id);fs.mkdirSync(dest,{recursive:true});const parsed=await parseCallFile(file('callFile').path);if(!parsed.length)throw Error('通话文件中没有有效通话');fs.writeFileSync(path.join(dest,'calls.jsonl'),parsed.map(c=>JSON.stringify(c)).join('\n'));params.uploadName=file('callFile').name;}
    create('saas',id,()=>s.createTask(id,p.botId,'',params.companyId,params));
   }

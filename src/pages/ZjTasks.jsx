@@ -127,7 +127,7 @@ export function ZjTaskDetail() {
           <button onClick={() => history.back()} className="rounded-lg border border-border p-2 hover:bg-secondary"><ArrowLeft size={16} /></button>
           <div className="page-header">
             <h1>{t.name || t.bot_name || `bot ${t.bot_id}`}质检问题</h1>
-            <p className="sub mono">{t.id}{t.tenant_name ? ` · ${t.tenant_name}` : ''}{t.call_count ? ` · ${t.call_count.toLocaleString()} 通` : ''}</p>
+            <p className="sub mono">{t.id} · {t.callDirection==='inbound'?'呼入':t.callDirection==='outbound'?'外呼／呼出':'通话方向待确认'}{t.tenant_name ? ` · ${t.tenant_name}` : ''}{t.call_count ? ` · ${t.call_count.toLocaleString()} 通` : ''}</p>
           </div>
         </div>
         <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${(STATUS_META[t.status] || STATUS_META.queued).cls}`}>

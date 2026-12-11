@@ -1,3 +1,4 @@
+import {requireCallDirection,callDirectionLabel,CALL_TABLES} from './calldirection.mjs';
 // zjpipeline.mjs —— Agent质检任务管线
 // 阶段：export(话术包导出·bot信息) → fetch(通话取数) → inspect(zhijian-all 引擎) → deliver(按天报告落盘) → notify(飞书推送)
 // 铁律：宁可漏判不可误判（引擎内置守卫）；报告按天产出；每任务完成即推送飞书。
@@ -16,9 +17,8 @@ import { exportBotBundle } from './sybundle.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ZJ_DIR = path.join(__dirname, '..', 'data', 'zj-tasks');
-const T_OUT = 'DataLakeCatalog.byai_bigdata.dwd_call_call_instance_sh_di';
-const T_IN_LOG = 'DataLakeCatalog.byai_bigdata.dwd_call_byrobotprod_inbound_instance_log_di';
-const T_IN_INST = 'DataLakeCatalog.byai_bigdata.dwd_call_inbound_instance_sh_di';
+const [T_OUT] = CALL_TABLES.outbound;
+const [T_IN_INST,T_IN_LOG] = CALL_TABLES.inbound;
 const PY = pythonBin();
 
 fs.mkdirSync(ZJ_DIR, { recursive: true });
@@ -83,8 +83,8 @@ async function stageFetch(taskId, task, io) {
   const fmt = d => d.toISOString().slice(0, 10).replace(/-/g, '');
   const dtFrom = fmt(new Date(Date.now() - days * 86400e3));
   const dtTo = fmt(new Date());
-  const inbound = task.params?.table === 'inbound';
-  updateZjTask(taskId, { stage_detail: `DLC 取数 ${dtFrom}~${dtTo}${inbound ? '（呼入）' : ''}…`, progress: 40 });
+  const inbound = requireCallDirection(task.params?.table) === 'inbound';
+  updateZjTask(taskId, { stage_detail: `DLC 取数 ${dtFrom}~${dtTo}（${callDirectionLabel(task.params?.table)}）…`, progress: 40 });
   log5(io, taskId, `fetch: DLC ${dtFrom}~${dtTo} company=${companyId}`);
 
   const rows = [];

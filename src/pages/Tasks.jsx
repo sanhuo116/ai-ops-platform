@@ -156,7 +156,7 @@ function NewTask({ onDone }) {
   const [companyId, setCompanyId] = useState('')
   const [botTenant, setBotTenant] = useState('')
   const [days, setDays] = useState(30)
-  const [table, setTable] = useState('outbound')
+  const [table, setTable] = useState('')
   const [useSeed, setUseSeed] = useState(false)
   const [minDuration, setMinDuration] = useState(90)
   const [busy, setBusy] = useState(false)
@@ -166,6 +166,7 @@ function NewTask({ onDone }) {
     e.preventDefault()
     setErr('')
     if (!/^\d+$/.test(botId)) { setErr('botId 必须是数字（如 420469）'); return }
+    if(!table){setErr('请选择通话方向：呼入或外呼');return}
     setBusy(true)
     try {
       const payload = { botId, companyId, botTenant, days, table, useSeed, minDuration: table === 'outbound' ? minDuration : 0 }
@@ -201,8 +202,9 @@ function NewTask({ onDone }) {
           <span className="text-sm font-medium">通话类型</span>
           <select value={table} onChange={e => setTable(e.target.value)}
             className="mt-1 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm">
-            <option value="outbound">外呼（dwd_call_call_instance_sh_di）</option>
-            <option value="inbound">呼入（byrobotprod_inbound_instance_log_di）</option>
+            <option value="">请选择通话方向</option>
+            <option value="outbound">外呼／呼出：机器人主动拨打</option>
+            <option value="inbound">呼入：用户打进来</option>
           </select>
         </label>
         <div className="md:col-span-2 text-xs text-muted-foreground rounded-lg bg-secondary/50 px-3 py-2">

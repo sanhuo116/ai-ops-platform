@@ -1,3 +1,4 @@
+import {requireCallDirection,callDirectionLabel,CALL_TABLES} from './calldirection.mjs';
 import { reportRange } from './xjrange.mjs';
 import { createHash } from 'node:crypto';
 // xjrunner.mjs —— 巡检报告执行引擎：调用本地已安装的 skill 生成 DOCX
@@ -51,7 +52,7 @@ const EXECUTORS = {
 export const TEMPLATE_EXEC = {
   'saas-general': {
     skill: 'saas-xunjian-tongyong', taskName: '语音saas巡检', ready: true,
-    inputs: { kind: 'calls', label: '通话记录', min: 1, desc: '百应外呼通话记录 Excel/CSV' },
+    inputs: { kind: 'calls', label: '通话记录', min: 1, desc: '按通话方向提供呼入或外呼通话记录 Excel/CSV' },
   },
   'hangzhou-shebao': {
     skill: 'hangzhoushebao-report', taskName: '杭州社保巡检', ready: true,
@@ -71,10 +72,12 @@ export const TEMPLATE_EXEC = {
   },
 };
 
-export function readFetchCache(dir,tenant,start,end){
+export function readFetchCache(dir,tenant,start,end,direction,botId=null){
   try{
     const manifest=JSON.parse(fs.readFileSync(path.join(dir,'manifest.json'),'utf8'));
-    if(manifest.schema!==1||manifest.completed!==true||manifest.table!=='byai_bigdata.dwd_call_call_instance_sh_di'||manifest.start!==start||manifest.end!==end)return null;
+    requireCallDirection(direction);
+    const tables=CALL_TABLES[direction].map(t=>t.replace('DataLakeCatalog.',''));
+    if(manifest.schema!==2||manifest.completed!==true||manifest.direction!==direction||JSON.stringify(manifest.tables)!==JSON.stringify(tables)||manifest.table!==tables[0]||String(manifest.bot_id||'')!==String(botId||'')||manifest.start!==start||manifest.end!==end)return null;
     const outputs=manifest.outputs?.filter(o=>o.tenant===String(tenant));if(outputs?.length!==1)return null;
     const r=outputs[0];
     if(!['expected','fetched','rows','duplicates'].every(k=>Number.isInteger(r[k])&&r[k]>=0)||r.expected!==r.fetched||r.rows+r.duplicates!==r.fetched)return null;
@@ -159,7 +162,7 @@ async function buildExecutorArgs(rec, exec, cfg, files, callFile, runDir) {
   switch (rec.template_id) {
     case 'saas-general': {
       const outPath = path.join(outDir, `${rec.tenant}巡检报告.docx`);
-      const args = [cfg.script, '--calls', callFile.abs, '--customer-name', rec.tenant, '--output', outPath];
+      const args = [cfg.script, '--calls', callFile.abs, '--customer-name', rec.tenant, '--output', outPath, '--call-direction', requireCallDirection(rec.call_direction)];
       if (periodZh) args.push('--period', periodZh);
       return args;
     }
@@ -259,17 +262,19 @@ export async function runRequest(id, log = () => { }) {
       updateRequest(id, { stage: 'fetching' });
       const qushuScript = process.env.QUSHU_XUNJIAN_SCRIPT || skillFile('qushu-xunjian', 'scripts/fetch_outbound.py');
       if (!qushuScript || !fs.existsSync(qushuScript)) throw new Error('巡检取数执行器缺失，请部署 skills/qushu-xunjian');
+      const direction=requireCallDirection(rec.call_direction);
       const start=range.start.replaceAll('-',''),end=range.end.replaceAll('-','');
-      const outDir=path.join(XJ_DATA_DIR,'fetch',id,tenantId+'_'+start+'-'+end);
+      const outDir=path.join(XJ_DATA_DIR,'fetch',id,tenantId+'_'+start+'-'+end+'_'+direction+'_'+(rec.bot_id||'all'));
       fs.mkdirSync(outDir,{recursive:true});
-      let cached=readFetchCache(outDir,tenantId,start,end);
+      let cached=readFetchCache(outDir,tenantId,start,end,direction,rec.bot_id);
       if(cached?.file){
         log('[xj '+id+'] 复用已核对日期与SHA256的取数产物 '+cached.file);
       }else{
         if(!XJ_FETCH_JOBS.has(id)){
           XJ_FETCH_JOBS.set(id,new Promise(resolve=>{
             const logFd0=fs.openSync(path.join(runDir,'runner.log'),'a');
-            const args=[qushuScript,'--tenants',tenantId,'--start-date',range.start,'--end-date',range.end,'--out-dir',outDir];
+            const args=[qushuScript,'--tenants',tenantId,'--start-date',range.start,'--end-date',range.end,'--direction',direction,'--out-dir',outDir];
+            if(rec.bot_id)args.push('--bot-id',String(rec.bot_id));
             fs.writeSync(logFd0,'[fetch] '+pythonBin()+' '+args.join(' ')+'\n');
             const child=spawn(pythonBin(),args,{stdio:['ignore',logFd0,logFd0]});
             let settled=false;const finish=code=>{if(settled)return;settled=true;fs.closeSync(logFd0);resolve(code);};
@@ -279,13 +284,13 @@ export async function runRequest(id, log = () => { }) {
         }
         const code=await XJ_FETCH_JOBS.get(id);
         if(code!==0)throw Error('通话记录取数失败（qushu-xunjian exit='+code+'），详见执行日志');
-        cached=readFetchCache(outDir,tenantId,start,end);
+        cached=readFetchCache(outDir,tenantId,start,end,direction,rec.bot_id);
         if(!cached)throw Error('取数对账清单缺失、日期不匹配或文件校验失败，停止生成报告');
       }
       const logPath=path.join(runDir,'runner.log'),logTxt=fs.existsSync(logPath)?fs.readFileSync(logPath,'utf8'):'';
       updateRequest(id,{fetch_path:cached.file?path.relative(path.join(__dirname,'..'),path.join(outDir,cached.file)):null,
-        fetch_rows:cached.rows,fetch_log:('取数周期：'+range.start+'至'+range.end+'（含首尾两天）\n'+logTxt.split('\n').filter(l=>/预期|实取|完成：|去重/.test(l)).slice(-14).join('\n'))});
-      if(!cached.file||!cached.rows)throw Error('所选周期 '+range.start+'至'+range.end+' 无外呼通话记录');
+        fetch_rows:cached.rows,fetch_log:('通话方向：'+callDirectionLabel(direction)+'；数据表：'+CALL_TABLES[direction].join(' + ')+'；Bot：'+(rec.bot_id||'整个租户')+'\n取数周期：'+range.start+'至'+range.end+'（含首尾两天）\n'+logTxt.split('\n').filter(l=>/预期|实取|完成：|去重/.test(l)).slice(-14).join('\n'))});
+      if(!cached.file||!cached.rows)throw Error('所选周期 '+range.start+'至'+range.end+' 无'+callDirectionLabel(direction)+'通话记录；请核对租户、Bot和周期，如需另一方向请明确调整后重新提交');
       const fetchPath=path.join(outDir,cached.file);
       callFile={name:cached.file,size:fs.statSync(fetchPath).size,abs:fetchPath};
       log('[xj '+id+'] 取数完成：'+cached.file+'（'+cached.rows+' 行）');

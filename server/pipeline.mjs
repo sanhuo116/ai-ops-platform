@@ -1,3 +1,4 @@
+import {requireCallDirection,callDirectionLabel,CALL_TABLES} from './calldirection.mjs';
 // pipeline.mjs —— 任务流水线：话术包导出 → 通话取数 → 巡检 → 待优化库
 import fs from 'node:fs';
 import path from 'node:path';
@@ -420,9 +421,8 @@ export async function stageExport(taskId, task, log = () => { }) {
 
 // ---------------- 通话取数（data-sanhuo 口径，DLC 只读） ----------------
 const SANHUO = dlcSkillDir();
-const T_OUT = 'DataLakeCatalog.byai_bigdata.dwd_call_call_instance_sh_di';
-const T_IN_LOG = 'DataLakeCatalog.byai_bigdata.dwd_call_byrobotprod_inbound_instance_log_di';
-const T_IN_INST = 'DataLakeCatalog.byai_bigdata.dwd_call_inbound_instance_sh_di';
+const [T_OUT] = CALL_TABLES.outbound;
+const [T_IN_INST,T_IN_LOG] = CALL_TABLES.inbound;
 
 // ---------------- 通话记录：三种来源 ----------------
 // 1) 取数（data-sanhuo DLC）—— params.callSource = 'fetch'（默认）
@@ -475,9 +475,9 @@ export async function stageFetch(taskId, task) {
   const fmt = d => d.toISOString().slice(0, 10).replace(/-/g, '');
   const dtTo = fmt(new Date());
   const dtFrom = fmt(new Date(Date.now() - days * 86400e3));
-  const inbound = task.params?.table === 'inbound';
+  const inbound = requireCallDirection(task.params?.table) === 'inbound';
 
-  updateTask(taskId, { stage_detail: `DLC 取数 ${dtFrom}~${dtTo}（company_id=${companyId}${inbound ? '，呼入' : ''}）…`, progress: 72 });
+  updateTask(taskId, { stage_detail: `DLC 取数 ${dtFrom}~${dtTo}（company_id=${companyId}，${callDirectionLabel(task.params?.table)}）…`, progress: 72 });
 
   const rows = [];
   const PAGE = 2000;

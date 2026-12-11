@@ -11,9 +11,9 @@ export const GD_OPERATIONS = {
   flow: { label: '规则版话术流程制作', module: '人工制作', manual: true, fields: [f('brief', '节点、分支、转接与交付要求', 'textarea')] },
   kw: { label: '规则版知识库制作', module: '批量关键词生成', fields: [f('questions', '标准问清单（每行一条；答案编写与导入由接收人审核）', 'textarea')] },
   xs: { label: '相似问版知识库制作', module: '批量相似问生成', fields: [tenant, bot, f('scene', '场景', 'select', ['wenlv','ranqi','yiyuan','shebao','fanzha','yibao','xinfang','yunyingshang','yinhang','other']), f('perKb', '每条生成数量', 'number'), f('kb', '知识库条目', 'textarea')] },
-  xj: { label: '巡检报告产出', module: '巡检报告中心', fields: [f('tenantName', '租户名称'), f('templateId', '模板', 'select', ['saas-general','text-project','hangzhou-shebao','yuhang-shebao']), f('periodStart', '报告开始日期', 'date'), f('periodEnd', '报告结束日期', 'date'), tenant, f('reportFiles', '报告材料（按选择顺序）'), f('metricsJson', '指标JSON', 'textarea'), f('remarks', '报告要求', 'textarea')] },
+  xj: { label: '巡检报告产出', module: '巡检报告中心', fields: [f('tenantName', '租户名称'), f('templateId', '模板', 'select', ['saas-general','text-project','hangzhou-shebao','yuhang-shebao']), f('periodStart', '报告开始日期', 'date'), f('periodEnd', '报告结束日期', 'date'), direction, bot, tenant, f('reportFiles', '报告材料（按选择顺序）'), f('metricsJson', '指标JSON', 'textarea'), f('remarks', '报告要求', 'textarea')] },
   zj: { label: 'prompt质检', module: 'Agent质检', fields: [bot, tenant, f('prompt', '提示词全文（或选择知识库附件）', 'textarea'), f('kbFile', '质检依据知识库', 'file'), source, days, direction, calls, f('customRules', '自定义质检规则', 'textarea')] },
-  ao: { label: 'agent优化', module: 'Agent自动优化', fields: [bot, f('mode', '是否外呼', 'select', ['called','draft']), tenant, f('requirementBrief', '优化目标与验收标准', 'textarea'), f('materialFiles', '需求资料（可多选）')] },
+  ao: { label: 'agent优化', module: 'Agent自动优化', fields: [bot, f('mode', '是否已有通话', 'select', ['called','draft']), direction, days, f('periodStart','取数开始日期（指定周期优先）','date'), f('periodEnd','取数结束日期','date'), tenant, f('requirementBrief', '优化目标与验收标准', 'textarea'), f('materialFiles', '需求资料（可多选）')] },
   saas: { label: 'saas规则版话术优化', module: 'SaaS规则版话术优化', fields: [bot, tenant, source, days, direction, f('minDuration', '最短通话秒数（0不限制）', 'number'), calls] },
   private: { label: '私有化规则版话术优化', module: '私有化规则版话术优化', fields: [bot, calls, f('bundleFile', '话术包ZIP（与botID二选一）', 'file')] },
   lt: { label: '垒土创建', module: '垒土创建', fields: [f('kind', '类型', 'select', ['branch','question']), f('name', '分支或知识库名称'), f('sceneId', '目标场景ID', 'number'), f('question', '用户问句'), f('regex', '正则'), f('remark', '说明', 'textarea')] },
@@ -97,14 +97,15 @@ export function operationDefaults(kind, order = {}) {
     needNote: text, brief: text, requirementBrief: text, remarks: text }
   const near = text.match(/(?:最近|近)\s*(\d+)\s*天/)
   if (near && +near[1] >= 1 && +near[1] <= 366) candidate.days = +near[1]
-  const inbound = /呼入/.test(text), outbound = /外呼/.test(text)
+  const inbound = /呼入|来电/.test(text), outbound = /外呼|呼出/.test(text)
   if (inbound !== outbound) candidate.table = inbound ? 'inbound' : 'outbound'
-  if (/未外呼|尚未外呼/.test(text)) candidate.mode = 'draft'
-  else if (/已外呼|已经外呼/.test(text)) candidate.mode = 'called'
+  if (/未(?:外呼|呼出|呼入|产生通话)|尚未(?:外呼|呼出|呼入)/.test(text)) candidate.mode = 'draft'
+  else if (/已(?:经)?(?:外呼|呼出|呼入)|已有通话/.test(text)) candidate.mode = 'called'
   if (kind === 'xj') {
     if (order.media === '语音' && order.version === 'saas') candidate.templateId = 'saas-general'
     else if (order.media === '文本') candidate.templateId = 'text-project'
   }
+  if (kind === 'ao' && !candidate.days) candidate.days = 7
   if (kind === 'prompt') candidate.templateBotId = '6411520'
   if (kind === 'xs') candidate.perKb = 5
   const attachments = Array.isArray(order.attachments) ? order.attachments : []
@@ -143,6 +144,11 @@ export function inheritPlan(plan, order, previousOrder) {
       if (!empty(op.params.callFile)) op.params.callSource = 'upload'
       else if (!empty(op.params.tenantId) && !empty(op.params.days)) op.params.callSource = 'fetch'
     }
+  }
+  for (const op of operations) {
+    if (!['xj','zj','saas','ao'].includes(op.kind) || !empty(op.params.table)) continue
+    const directions = [...new Set(operations.filter(up => up.selected && op.dependsOn?.includes(up.id)).map(up => up.params.table).filter(v => ['inbound','outbound'].includes(v)))]
+    if (directions.length === 1) op.params.table = directions[0]
   }
   return { ...plan, operations }
 }

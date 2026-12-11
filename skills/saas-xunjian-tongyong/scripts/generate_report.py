@@ -302,7 +302,7 @@ def draw_case_card(
         if y > height - 55:
             break
     draw.line((35, height - 34, width - 35, height - 34), fill="#D9EAF7", width=2)
-    draw.text((35, height - 25), "依据：本期AI外呼通话记录；同一通话记录ID按一条通话计入", fill="#777777", font=meta_font)
+    draw.text((35, height - 25), "依据：本期AI通话记录；同一通话记录ID按一条通话计入", fill="#777777", font=meta_font)
     image.save(output)
 
 

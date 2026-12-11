@@ -3,6 +3,8 @@
 // 未外呼模式：BOTID + 知识库/需求文档 → 拆解政策 → 设计用例 → freeze → 真实 run → 归因
 // 回归模式：质检问题 → LLM 生成单案 casebank → freeze → run → review（ao_regressions）
 import fs from 'node:fs';
+import {fetchCallEvidence} from './callevidence.mjs';
+import {requireCallDirection,callDirectionLabel} from './calldirection.mjs';
 import { buildMaterialLedger } from './gdmaterialledger.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -173,6 +175,14 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
     upd({ stage: 'evidence', stage_detail: '整理问题输入（数仓/上传件/知识）…', progress: 20 });
     const evidenceDir = path.join(dir, 'evidence');
     fs.mkdirSync(evidenceDir, { recursive: true });
+    let historicalEvidence=null;
+    if(mode==='called'){
+      requireCallDirection(task.params?.table);
+      if(!task.params?.sourceTaskIds?.length){
+        upd({stage_detail:'按所选通话方向提取历史证据…'});
+        historicalEvidence=await fetchCallEvidence(task,evidenceDir,{log});
+      }else log('复用同方向上游质检证据：'+callDirectionLabel(task.params.table));
+    }
     if (mode === 'called' && task.params?.qcProblems) {
       fs.writeFileSync(path.join(evidenceDir, 'qc-problems.json'), JSON.stringify(task.params.qcProblems));
     }
@@ -274,7 +284,8 @@ export async function runAoTask(taskId, task, { log = console.log } = {}) {
       casebank = savedBank;
       log(`断点复用：测试集已有 ${casebank.length} 案，跳过生成`);
     } else {
-    const ctx = `政策台账：${JSON.stringify(ledger).slice(0, 2200)}\n\n质检问题摘要：${JSON.stringify((task.params?.qcProblems || []).slice(0, 6)).slice(0, 1000)}\n\n需求：${(task.params?.requirementBrief || '无').slice(0, 500)}`;
+    const historyBrief=historicalEvidence?JSON.stringify(historicalEvidence).slice(0,3500):'';
+    const ctx = `通话方向：${callDirectionLabel(task.params?.table)}\n历史通话证据（仅为用户问法来源，业务结论仍以政策台账为准）：${historyBrief}\n政策台账：${JSON.stringify(ledger).slice(0, 2200)}\n\n质检问题摘要：${JSON.stringify((task.params?.qcProblems || []).slice(0, 6)).slice(0, 1000)}\n\n需求：${(task.params?.requirementBrief || '无').slice(0, 500)}`;
     // expected_action 必须是 CLI 枚举：模型常把动作语义写成描述，归一化（描述并入 forbidden）
     const ACTS = ['none', 'transferCall', 'clarify', 'hangup'];
     const normCase = c => {

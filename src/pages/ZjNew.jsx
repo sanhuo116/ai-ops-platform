@@ -11,6 +11,7 @@ export default function ZjNew() {
   const [rules, setRules] = useState({ generic: [], custom: [], feishuPush: true })
   const [botId, setBotId] = useState('')
   const [botName, setBotName] = useState('')
+  const [table, setTable] = useState('')
   const [prompt, setPrompt] = useState('')
   const [kbName, setKbName] = useState('')
   const [kbB64, setKbB64] = useState('')
@@ -46,6 +47,7 @@ export default function ZjNew() {
 
   const submit = async () => {
     if (!/^\d+$/.test(botId.trim())) { setErr('botId 必须是数字'); return }
+    if(!table){setErr('请选择通话方向：呼入或外呼');return}
     if (!prompt.trim() && !kbB64) { setErr('提示词与知识库至少提供一项（质检依据）'); return }
     for (const r of customRules) {
       if (r.name || r.pattern) {
@@ -61,7 +63,7 @@ export default function ZjNew() {
       if (pd && (pd.type === 'rule' || pd.type === 'deleted')) { setErr(pd.message || '该 bot 不支持质检'); setBusy(false); return }
       if (pd && pd.error) { setErr(pd.error); setBusy(false); return }
       const body = {
-        botId: botId.trim(), botName: botName.trim(), prompt: prompt,
+        table, botId: botId.trim(), botName: botName.trim(), prompt: prompt,
         knowledgeBase: kbB64 || undefined, customRules: customRules.filter(r => r.name && r.pattern),
       }
       const r = await apiFetch('/api/zj/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -98,7 +100,8 @@ export default function ZjNew() {
                   className="mt-1.5 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm outline-none focus:border-primary" />
               </label>
             </div>
-            <p className="text-xs text-muted-foreground">通话范围：该 bot 近 7 天全部通话（平台取数，DLC 只读）；如需指定时间段请前往「任务库」查看取数说明。</p>
+            <label className="block text-sm">通话方向 <span className="text-destructive">*</span><select className="input w-full mt-1" value={table} onChange={e=>setTable(e.target.value)}><option value="">请选择</option><option value="inbound">呼入：用户打进来</option><option value="outbound">外呼／呼出：机器人主动拨打</option></select></label>
+            <p className="text-xs text-muted-foreground">通话范围：该Bot近7天、所选方向的通话；两种方向使用不同数据表，不混合取数。</p>
           </div>
 
           {/* 质检依据 */}

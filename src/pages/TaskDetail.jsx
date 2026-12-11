@@ -86,7 +86,7 @@ export default function TaskDetail() {
                 </span>
               )}
               {(!task.params?.callSource || task.params?.callSource === 'fetch') && (
-                <span className="ml-2 inline-flex items-center rounded-full bg-secondary text-secondary-foreground px-2 py-0.5 text-xs">平台取数</span>
+                <span className="ml-2 inline-flex items-center rounded-full bg-secondary text-secondary-foreground px-2 py-0.5 text-xs">平台取数 · {task.params?.table==='inbound'?'呼入':task.params?.table==='outbound'?'外呼／呼出':'通话方向待确认'}</span>
               )}
             </div>
           </div>

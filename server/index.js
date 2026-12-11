@@ -1,5 +1,6 @@
 import { createFeedbackService, registerFeedbackRoutes } from './feedback.mjs';
 import { parseMultipartAll } from './multipart.mjs';
+import { requireCallDirection,storedCallDirection } from './calldirection.mjs';
 import { reportRange } from './xjrange.mjs';
 // server/index.js —— 平台 HTTP 服务：API + 静态资源 + 任务队列
 import http from 'node:http';
@@ -65,6 +66,7 @@ route('POST', /^\/api\/tasks$/, (m, body) => {
   if (!/^\d+$/.test(botId)) return bad('botId 必须是数字');
   const id = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const callSource = body.callSource === 'upload' ? 'upload' : 'fetch';
+  if(callSource==='fetch')try{requireCallDirection(body.table);}catch(e){return bad(e.message);}
   const params = {
     days: Number(body.days) || 30,
     useSeed: !!body.useSeed,
@@ -515,6 +517,8 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
   const periodYm = String(payload.periodYm || '').trim();
   const templateId = String(payload.templateId || '').trim();
   const def = TEMPLATE_EXEC[templateId];
+  if(templateId==='saas-general')try{requireCallDirection(payload.table);}catch(e){return bad(e.message);}
+  if(payload.botId&&!/^\d+$/.test(String(payload.botId)))return bad('botID须为数字');
   if (!tenant) return bad('租户名称必填');
   if (!def) return bad(`未知模板 ${templateId}`);
   let range;try{range=reportRange(payload.periodStart,payload.periodEnd,periodYm);}catch(e){return bad(e.message);}
@@ -575,6 +579,8 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
     remarks: String(payload.remarks || ''),
     files: JSON.stringify(fileRecords),
     tenantId: tenantId || null,
+    callDirection: templateId==='saas-general'?payload.table:null,
+    botId: payload.botId||null,
     periodYm: periodYm || null,
     metricsJson: metricsJson || null,
   });
@@ -591,8 +597,18 @@ route('GET', /^\/api\/xj\/requests\/([\w-]+)$/, m => {
   return ok(r);
 });
 
-route('POST', /^\/api\/xj\/requests\/([\w-]+)\/retry$/, m => {
-  if (!getRequest(m[1])) return notFound('巡检请求不存在');
+route('POST', /^\/api\/xj\/requests\/([\w-]+)\/retry$/, (m,body) => {
+  const record=getRequest(m[1]);if (!record) return notFound('巡检请求不存在');
+  if(record.status==='processing')return bad('任务执行中，请等待当前任务结束');
+  if(record.template_id==='saas-general'){
+    if(body.table&&body.table!==record.call_direction){
+      if(record.id.startsWith('gj'))return bad('工单关联任务请由提交人在工单中点击“调整方案与材料，重新确认”，确认通话方向后下发');
+      if(record.status!=='failed')return bad('成功任务请另建新的巡检任务');
+      try{requireCallDirection(body.table);}catch(e){return bad(e.message);}
+      updateRequest(record.id,{call_direction:body.table,fetch_path:null,fetch_rows:null,fetch_log:null});
+    }
+    try{requireCallDirection(getRequest(record.id).call_direction);}catch(e){return bad(e.message);}
+  }
   retryRequest(m[1]);
   return ok({ id: m[1], retry: true });
 });
@@ -838,7 +854,7 @@ route('GET', /^\/api\/sy\/tasks\/([\w-]+)$/, m => {
     const logFile = path.join(SY_DIR, m[1], 'run.log');
     log = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).slice(-40) : [];
   } catch { }
-  return ok({ ...t, result, log });
+  return ok({ ...t, result, callDirection:storedCallDirection(t), log });
 });
 
 // 交付物下载
@@ -947,6 +963,7 @@ route('POST', /^\/api\/zj\/upload$/, async (m, body, q, req, headers) => {
 route('POST', /^\/api\/zj\/tasks$/, async (m, body, _q, req) => {
   const botId = String(body.botId || '').trim();
   if (!/^\d+$/.test(botId)) return bad('botId 必须是数字');
+  if(!body.uploadId)try{requireCallDirection(body.table);}catch(e){return bad(e.message);}
   // 大模型 Agent 边界门禁：规则版 bot 拦截并引导（质检仅针对大模型 Agent）
   const guard = await checkLlmBot(botId);
   if (!guard.ok) return bad(guard.message);
@@ -995,7 +1012,7 @@ function zjPump() {
 route('GET', /^\/api\/zj\/tasks$/, (m, _b, q) => ok(listZjTasks({ limit: Math.min(200, Number(q.get('limit') || 100)) }).map(t => {
   let result = null;
   try { result = t.result ? JSON.parse(t.result) : null; } catch { }
-  return { ...t, result, params: undefined };
+  return { ...t, result, callDirection:storedCallDirection(t), params: undefined };
 })));
 
 route('GET', /^\/api\/zj\/tasks\/([\w-]+)$/, m => {
@@ -1008,7 +1025,7 @@ route('GET', /^\/api\/zj\/tasks\/([\w-]+)$/, m => {
     const logFile = path.join(zjTaskDir(m[1]), 'run.log');
     log = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).slice(-40) : [];
   } catch { }
-  return ok({ ...t, result, log });
+  return ok({ ...t, result, callDirection:storedCallDirection(t), log });
 });
 
 // 质检问题清单（bot 维度聚合，含证据样例）
@@ -1447,6 +1464,9 @@ print(json.dumps(out, ensure_ascii=False))
 route('POST', /^\/api\/ao\/tasks$/, async (m, body) => {
   const botId = String(body.botId || '').trim();
   if (!/^\d+$/.test(botId)) return bad('botId 必须是数字');
+  if(body.mode==='called'&&(body.periodStart||body.periodEnd))try{reportRange(body.periodStart,body.periodEnd);}catch(e){return bad(e.message);}
+  if(body.mode==='called'&&(!Number.isInteger(Number(body.days??7))||+body.days<1||+body.days>366))return bad('取数天数须为1至366');
+  if(body.mode==='called')try{requireCallDirection(body.table);}catch(e){return bad(e.message);}
   // 大模型 Agent 边界门禁：规则版 bot 拦截并引导
   const guard = await checkLlmBot(botId);
   if (!guard.ok) return bad(guard.message);
@@ -1461,7 +1481,7 @@ route('POST', /^\/api\/ao\/tasks$/, async (m, body) => {
   createAoTask(id, {
     name: String(body.name || '').slice(0, 60) || `Agent优化-${botId}`,
     mode, botId, tenantId,
-    params: { files, requirementBrief, qcProblems, mode },
+    params: { files, requirementBrief, qcProblems, mode, table:body.table||'', days:Number(body.days??7),periodStart:body.periodStart||'',periodEnd:body.periodEnd||'' },
   });
   aoEnqueue(id);
   return ok({ id }, 201);

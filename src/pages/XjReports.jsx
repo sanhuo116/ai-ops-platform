@@ -60,9 +60,8 @@ export default function XjReports() {
       (!kwl || JSON.stringify(r).toLowerCase().includes(kwl)))
   }, [rows, filter, q, targetTask])
 
-  const retry = async id => {
-    await apiFetch(`/api/xj/requests/${id}/retry`, { method: 'POST' })
-    load()
+  const retry = async (id,table) => {
+    try{const res=await apiFetch(`/api/xj/requests/${id}/retry`, { method: 'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({table}) });const data=await res.json();if(!res.ok)throw Error(data.error||'重试失败');load()}catch(e){setErr(e.message)}
   }
   // report_name/report_path 可能是 JSON 数组（余杭双产物）或单个字符串
   const outputNames = r => {
@@ -163,7 +162,7 @@ export default function XjReports() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-muted-foreground">{r.scenario || '—'}</td>
+                    <td className="px-4 py-3 text-muted-foreground">{r.scenario || '—'}{r.template_id==='saas-general'&&<div className="text-xs mt-1">{r.call_direction==='inbound'?'呼入':r.call_direction==='outbound'?'外呼／呼出':'历史任务：通话方向待确认'}{r.bot_id?` · Bot ${r.bot_id}`:''}</div>}</td>
                     <td className="px-4 py-3">
                       <div className="font-medium">{r.template}</div>
                       <div className="text-xs text-muted-foreground">{r.skill}</div>
@@ -193,6 +192,7 @@ export default function XjReports() {
                         </div>
                       )}
                       {r.status === 'failed' && (
+                        r.template_id==='saas-general'&&!r.call_direction&&!r.id.startsWith('gj')?<div className="flex gap-2"><button className="text-xs text-blue-600" onClick={()=>retry(r.id,'inbound')}>按呼入重新生成</button><button className="text-xs text-blue-600" onClick={()=>retry(r.id,'outbound')}>按外呼重新生成</button></div>:
                         <button onClick={() => retry(r.id)}
                           className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-secondary">
                           <RotateCcw size={13} />重新生成

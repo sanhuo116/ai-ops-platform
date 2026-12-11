@@ -16,7 +16,7 @@ import { checkPlanetSession, checkCdp, moduleReadiness } from './runtimehealth.m
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const REQUIRED_SKILLS = [
-  { name: 'qushu-xunjian', role: '巡检取数（腾讯云 DLC 外呼明细导出）', need: ['scripts/fetch_outbound.py', 'scripts/tencent_query.py'] },
+  { name: 'qushu-xunjian', role: '巡检取数（腾讯云 DLC 呼入／外呼明细导出）', need: ['scripts/fetch_outbound.py', 'scripts/tencent_query.py'] },
   { name: 'saas-xunjian-tongyong', role: 'SaaS 通用巡检报告', need: ['scripts/generate_report.py'] },
   { name: 'hangzhoushebao-report', role: '杭州社保数据分析报告', need: ['scripts/generate_hangzhoushebao_report.py'] },
   { name: 'yuhangshebao-report', role: '余杭社保呼入巡检报告', need: ['scripts/generate_yuhangshebao_report.py'] },

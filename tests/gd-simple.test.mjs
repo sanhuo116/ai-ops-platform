@@ -35,7 +35,7 @@ test('系统参数异常单独展示，不让提交人补技术参数；唯一�
 });
 
 test('日期缺失只提示实际缺项，结束日期错误准确定位结束日期，不要求重填开始日期',()=>{
- const p={operations:[op('xj',{tenantName:'测试',tenantId:'1',templateId:'saas-general',periodStart:'2026-12-01',periodEnd:''})]};p.gaps=validatePlan(order,p);let issues=explainGaps(p,order);assert.equal(issues.length,1);assert.equal(issues[0].field,'periodEnd');
+ const p={operations:[op('xj',{tenantName:'测试',tenantId:'1',templateId:'saas-general',table:'outbound',periodStart:'2026-12-01',periodEnd:''})]};p.gaps=validatePlan(order,p);let issues=explainGaps(p,order);assert.equal(issues.length,1);assert.equal(issues[0].field,'periodEnd');
  p.operations[0].params.periodEnd='2026-02-30';p.gaps=validatePlan(order,p);issues=explainGaps(p,order);assert.equal(issues.length,1);assert.equal(issues[0].target,'gd-op1-periodEnd');
 });
 

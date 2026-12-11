@@ -6,13 +6,13 @@
 //      （DLC 呼入表导出格式；也兼容工作区里"租户91386_呼入记录_近2个月.xlsx"的列名）
 // 解析后统一为 {id, turns:[{role:'AI'|'ME', text}]}
 import path from 'node:path';
+import {pythonBin} from './skillpaths.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 
 // 用 bundled python 读 xlsx（openpyxl），避免加 node 依赖
 function readXlsx(filePath) {
-  const py = process.env.DSH_PYTHON
-    || path.join(process.env.HOME || '', '.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/bin/python3');
+  const py = process.env.DSH_PYTHON || pythonBin();
   const script = `
 import json, sys
 from openpyxl import load_workbook

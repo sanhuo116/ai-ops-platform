@@ -1,11 +1,11 @@
 ---
 name: qushu-xunjian
-description: 巡检口径外呼通话记录取数技能：按租户+起止日期（兼容月份）从腾讯云 DLC 导出百应外呼明细（通话记录id、话术名称、通话状态、通话时长、通话标签、通话记录、通话开始/结束时间），生成行数可对账的 Excel，为 saas-xunjian-tongyong 等巡检报告技能供数。当用户要"取 X 租户某月的外呼记录""导出通话记录给巡检用""取数巡检"时使用本技能。凭据走本机系统凭据库（macOS 钥匙串 / Windows 凭据管理器），不落入对话与文件。
+description: 巡检口径呼入／外呼通话记录取数技能：按租户+起止日期（兼容月份）从腾讯云 DLC 导出百应外呼明细（通话记录id、话术名称、通话状态、通话时长、通话标签、通话记录、通话开始/结束时间），生成行数可对账的 Excel，为 saas-xunjian-tongyong 等巡检报告技能供数。当用户要"取 X 租户某月的外呼记录""导出通话记录给巡检用""取数巡检"时使用本技能。凭据走本机系统凭据库（macOS 钥匙串 / Windows 凭据管理器），不落入对话与文件。
 ---
 
-# qushu-xunjian：巡检口径外呼取数
+# qushu-xunjian：巡检口径呼入／外呼取数
 
-为巡检报告（saas-xunjian-tongyong 等）从 DLC 导出外呼明细 Excel。复用
+为巡检报告（saas-xunjian-tongyong 等）从 DLC 按明确方向导出通话明细 Excel。复用
 [data-sanhuo] 的凭据与查询客户端（vendored 副本在 `scripts/`，凭据仍由本机
 系统凭据库读取，不出现在命令行、日志与输出文件）。
 
@@ -22,7 +22,7 @@ description: 巡检口径外呼通话记录取数技能：按租户+起止日期
      （服务名 `com.byai.tencent-business-data-query`），值不要进聊天。
    - 输出"已录入但当前会话无法读取"→ 这是沙箱读取受限，不是未录入；按 data-sanhuo
      流程就同一条只读检查申请提权重跑，**不要让用户重录**。
-2. **取数**：`python3 scripts/fetch_outbound.py --tenants 97714,94746 --start-date 2026-11-29 --end-date 2026-12-02 --out-dir ./output`。含首尾两天，支持任意跨度及跨年；旧整月调用仍可用`--period 202610`，不能与起止日期混传。
+2. **取数**：`python3 scripts/fetch_outbound.py --direction outbound --tenants 97714,94746 --start-date 2026-11-29 --end-date 2026-12-02 --out-dir ./output`。含首尾两天，支持任意跨度及跨年；旧整月调用仍可用`--period 202610`，不能与起止日期混传。
 3. **对账**：脚本逐日"预期/实取"必须相等，不等即中止（宁可失败，不出残缺文件）。
 
 ## 口径与字段
@@ -60,9 +60,11 @@ description: 巡检口径外呼通话记录取数技能：按租户+起止日期
 
 ## 边界与注意
 
-- 只读查询；呼入场景不要用本技能（外呼表结构不同，呼入请走 data-sanhuo 的呼入口径）。
+- 只读查询；必须显式传入 `--direction inbound|outbound`，方向未明确时先确认，不因零数据自动切换。`--bot-id` 可限定Bot；留空取整个租户。呼入使用 `dwd_call_inbound_instance_sh_di` 统计实例，再关联 `dwd_call_byrobotprod_inbound_instance_log_di`，日志按ID排序后合并为一通；仅所选实例ID可扩展到次日或实际结束日期分区，保留跨零点对话。呼入只有核实的状态0映射为已接听，其他状态保留原码，不套外呼码表；无外呼语义标签时留空。
 - `RecordCount`/`StorageSize` 元数据不可靠，判断有无数据用 `SELECT count(*)`（本脚本
   用 GROUP BY 分布，天然满足）。
 - 周期边界：用户说"10 月"即 `20261001`–`20261031`；如果用户明确说"写到某日"（如
   呈贡案例"周期写到 11/11"），按用户口径截断 `end_dt`，不自行延伸。
 - 大租户整月可能 30 万+ 行，Excel 单文件没问题；不要聚合后再导，巡检需要明细。
+
+清单 schema=2，记录 direction、bot_id、实际表集合、逐日对账与文件SHA256。禁止复用其他方向、Bot或旧版无方向清单。日志轮次另做COUNT核对。

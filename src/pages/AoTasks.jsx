@@ -114,7 +114,7 @@ export default function AoTasks() {
                 <tr key={t.id} className="border-t hover:bg-slate-50/60">
                   <td className="px-3 py-2"><Link className="text-blue-700 hover:underline font-medium" to={`/ao/tasks/${t.id}`}>{t.name || t.id}</Link></td>
                   <td className="px-3 py-2 mono text-xs">{t.bot_id}</td>
-                  <td className="px-3 py-2"><span className={`badge ${t.mode === 'called' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50 text-violet-700'}`}>{t.mode === 'called' ? '已外呼' : '未外呼'}</span></td>
+                  <td className="px-3 py-2"><span className={`badge ${t.mode === 'called' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50 text-violet-700'}`}>{t.mode === 'called' ? '已有通话' : '尚无通话'}</span></td>
                   <td className="px-3 py-2 text-xs">{STAGE_LABEL[t.stage] || t.stage} · {t.stage_detail}</td>
                   <td className="px-3 py-2"><div className="w-24 h-1.5 bg-slate-100 rounded-full overflow-hidden"><div className="h-full bg-blue-500" style={{ width: `${t.progress || 0}%` }} /></div></td>
                   <td className="px-3 py-2">
@@ -149,9 +149,9 @@ export function AoTaskDetail() {
         <div className="flex items-center gap-2">
           <Link to="/ao/tasks" className="text-slate-400 hover:text-slate-600"><ChevronLeft className="w-5 h-5" /></Link>
           <h1 className="text-lg font-bold">{t.name || t.id}</h1>
-          <span className={`badge ${t.mode === 'called' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50 text-violet-700'}`}>{t.mode === 'called' ? '已外呼' : '未外呼'}</span>
+          <span className={`badge ${t.mode === 'called' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50 text-violet-700'}`}>{t.mode === 'called' ? '已有通话' : '尚无通话'}</span>
         </div>
-        <span className="mono text-xs text-slate-400">bot {t.bot_id}{t.tenant_id ? ` · 租户 ${t.tenant_id}` : ''}</span>
+        <span className="mono text-xs text-slate-400">bot {t.bot_id}{t.tenant_id ? ` · 租户 ${t.tenant_id}` : ''}{t.mode==='called'?` · ${t.params?.table==='inbound'?'呼入':t.params?.table==='outbound'?'外呼／呼出':'通话方向待确认'}`:''}</span>
       </div>
 
       <div className="card p-5 space-y-3">

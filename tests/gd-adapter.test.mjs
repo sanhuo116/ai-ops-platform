@@ -6,7 +6,7 @@ test('九类自动化真实建任务、完整材料转交、超量拆批、确�
  const source=`
  import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
  import {createGdAdapter} from './server/gdadapter.mjs';import * as s from './server/store.mjs';import {getDemoTask} from './server/demostore.mjs';import {getAoTask} from './server/aostore.mjs';import {getZjTask} from './server/zjstore.mjs';import {getRequest} from './server/xjstore.mjs';import {getXsTask} from './server/xsstore.mjs';
- const launches=[];const a=createGdAdapter({launch:(...args)=>launches.push(args),checkBot:async()=>({ok:true}),templates:{'text-project':{ready:true,name:'文本',skill:'chatbot-xjbg'}}});
+ const launches=[];const a=createGdAdapter({launch:(...args)=>launches.push(args),checkBot:async()=>({ok:true}),templates:{'saas-general':{ready:true,name:'语音',skill:'saas-xunjian-tongyong'},'text-project':{ready:true,name:'文本',skill:'chatbot-xjbg'}}});
  fs.writeFileSync('material.md','实际需求资料');fs.writeFileSync('calls.jsonl',JSON.stringify({id:'c1',turns:[{role:'AI',text:'你好'},{role:'ME',text:'如何办理'}]}));
  const order={id:'gd_fixture',submitter:'提交人',requirements:'要求',attachments:[{name:'material.md',path:path.resolve('material.md')},{name:'calls.jsonl',path:path.resolve('calls.jsonl')}]};
  const run=(kind,params,key=kind)=>a.dispatch({action:'create',job:{id:'gj_'+key},op:{kind,params},order});
@@ -20,6 +20,9 @@ test('九类自动化真实建任务、完整材料转交、超量拆批、确�
  await run('private',{botId:'456',callFile:1});assert.equal(JSON.parse(s.getSyTask('gj_private').params).uploadName,'calls.jsonl');assert.ok(fs.existsSync('data/sy-tasks/gj_private/raw_upload.jsonl'));
  await run('lt',{kind:'branch',name:'测试',sceneId:659,question:'如何办理'});assert.equal(s.getLtTask('gj_lt').scene_id,659);
  await run('xj',{tenantName:'测试',templateId:'text-project',periodStart:'2026-11-01',periodEnd:'2026-11-30',metricsJson:'{}',reportFiles:'0'});assert.equal(JSON.parse(getRequest('gj_xj').files)[0].abs,order.attachments[0].path);
+ await run('xj',{tenantName:'测试',tenantId:'123',botId:'456',table:'inbound',templateId:'saas-general',periodStart:'2026-11-01',periodEnd:'2026-12-01'},'inbound_report');assert.equal(getRequest('gj_inbound_report').call_direction,'inbound');assert.equal(getRequest('gj_inbound_report').bot_id,'456');
+ await run('ao',{botId:'456',tenantId:'123',mode:'called',table:'inbound',days:3,requirementBrief:'优化'},'inbound_agent');assert.equal(getAoTask('gj_inbound_agent').params.table,'inbound');assert.equal(getAoTask('gj_inbound_agent').params.days,3);
+ await assert.rejects(()=>run('xj',{tenantName:'测试',templateId:'saas-general'},'unknown_direction'),/通话方向/);assert.equal(getRequest('gj_unknown_direction'),null);
  assert.ok(launches.every(x=>x[2]===false));s.db.close();
  `;
  const r=spawnSync(process.execPath,['--input-type=module','-e',source],{cwd:dir,encoding:'utf8',timeout:15000,env:{...process.env,AIOPS_BROWSER_WORKER:'0',DSH_PYTHON:path.join(root,'data/runtime/venv/bin/python')}});assert.equal(r.status,0,r.stderr+r.stdout);
