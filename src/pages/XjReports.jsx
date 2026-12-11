@@ -1,6 +1,6 @@
 import { apiFetch, appPath } from '../platform.js'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { RefreshCw, Search, Plus, FileText, Download, RotateCcw, Loader2, XCircle, Clock3, CheckCircle2 } from 'lucide-react'
 import { fmtTime } from '../time.js'
 
@@ -18,6 +18,8 @@ const FILTERS = [
 
 export default function XjReports() {
   const navigate = useNavigate()
+  const [params]=useSearchParams()
+  const targetTask=params.get('task')||''
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('all')
@@ -53,9 +55,10 @@ export default function XjReports() {
     const k = q.trim().toLowerCase()
     const kwl = (k || '').trim().toLowerCase()
     return rows.filter(r =>
+      (!targetTask || r.id===targetTask) &&
       (filter === 'all' || r.status === filter) &&
       (!kwl || JSON.stringify(r).toLowerCase().includes(kwl)))
-  }, [rows, filter, q])
+  }, [rows, filter, q, targetTask])
 
   const retry = async id => {
     await apiFetch(`/api/xj/requests/${id}/retry`, { method: 'POST' })
@@ -76,6 +79,7 @@ export default function XjReports() {
 
   return (
     <div className="max-w-[1080px] mx-auto px-6 py-8">
+      {targetTask&&<div className="rounded-lg bg-primary/5 p-3 text-sm">正在查看工单关联报告 {targetTask} · <a className="text-primary underline" href={appPath('/xj/reports')}>查看全部报告</a></div>}
       <div className="flex items-start justify-between mb-6">
         <div>
           <div className="text-[11px] font-semibold tracking-widest text-accent-foreground uppercase">Report Center</div>

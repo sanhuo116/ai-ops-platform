@@ -1,4 +1,5 @@
-import { apiFetch } from '../platform.js'
+import { useSearchParams } from 'react-router-dom'
+import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState, useCallback } from 'react'
 import { Loader2, Clock, CheckCircle2, XCircle, RotateCcw, Trash2, GitBranch, BookOpen, Link2 } from 'lucide-react'
 
@@ -91,11 +92,14 @@ export function LtSubmitForm({ kind, title, namePh, hint }) {
 
 // 任务库（分支 / 知识库共用，kind 过滤）
 export function LtTasksList({ kind, title, icon: Icon }) {
+  const [params]=useSearchParams()
+  const targetTask=params.get('task')||''
+  const [error,setError]=useState('')
   const [rows, setRows] = useState(null)
   const [q, setQ] = useState('')
   const load = useCallback(() => {
-    apiFetch(`/api/lt/tasks?kind=${kind}&limit=200`).then(r => r.json()).then(d => setRows(d.rows || [])).catch(() => { })
-  }, [kind])
+    apiFetch(targetTask?`/api/lt/tasks/${encodeURIComponent(targetTask)}`:`/api/lt/tasks?kind=${kind}&limit=200`).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||'任务加载失败');return d}).then(d=>{setRows(targetTask?(d.kind===kind?[d]:[]):d.rows||[]);setError('')}).catch(e=>setError(e.message))
+  }, [kind,targetTask])
   useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t) }, [load])
 
   const del = async id => { await apiFetch(`/api/lt/tasks/${id}`, { method: 'DELETE' }); load() }
@@ -114,6 +118,8 @@ export function LtTasksList({ kind, title, icon: Icon }) {
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="搜索全部字段…"
           className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary w-64" />
       </div>
+      {targetTask&&<p className="mb-3 text-sm text-primary">正在查看工单关联任务 {targetTask} · <a className="underline" href={appPath(`/lt/${kind}`)}>查看全部任务</a></p>}
+      {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
       {!rows ? (
         <div className="text-sm text-muted-foreground py-8 text-center"><Loader2 size={16} className="animate-spin inline mr-2" />加载中…</div>
       ) : !filtered.length ? (

@@ -1,3 +1,4 @@
+import { parseMultipartAll } from './multipart.mjs';
 import { reportRange } from './xjrange.mjs';
 // server/index.js —— 平台 HTTP 服务：API + 静态资源 + 任务队列
 import http from 'node:http';
@@ -117,38 +118,6 @@ function parseMultipart(req, boundary) {
       else if (nameM) fields[nameM[1]] = content.toString('utf8');
     }
     return { fields, file };
-  });
-}
-
-// 多文件版 multipart 解析：同名 files 字段全部保留
-function parseMultipartAll(req, boundary) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    req.on('data', c => chunks.push(c));
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
-  }).then(buf => {
-    const parts = [];
-    const delim = Buffer.from(`--${boundary}`);
-    let pos = buf.indexOf(delim);
-    while (pos !== -1) {
-      const next = buf.indexOf(delim, pos + delim.length);
-      if (next === -1) break;
-      parts.push(buf.slice(pos + delim.length, next));
-      pos = next;
-    }
-    const fields = {}; const files = [];
-    for (const p of parts) {
-      const headEnd = p.indexOf('\r\n\r\n');
-      if (headEnd === -1) continue;
-      const head = p.slice(0, headEnd).toString('utf8');
-      const content = p.slice(headEnd + 4, p.length - 2);
-      const nameM = head.match(/name="([^"]+)"/);
-      const fileM = head.match(/filename="([^"]*)"/);
-      if (fileM && content.length) files.push({ name: fileM[1] || 'calls.xlsx', content, field: nameM?.[1] || '' });
-      else if (nameM) fields[nameM[1]] = content.toString('utf8');
-    }
-    return { fields, files };
   });
 }
 
@@ -1689,12 +1658,14 @@ route('POST', /^\/api\/gd\/orders\/([\w-]+)\/notify-created$/, async m => {
   return ok({ notification: await deliverOrderCreated(m[1]), order: getGdOrder(m[1]) });
 });
 
-route('POST', /^\/api\/gd\/orders\/([\w-]+)\/status$/, async (m, body) => {
+route('POST', /^\/api\/gd\/orders\/([\w-]+)\/status$/, async (m, body, _q, req) => {
   const o = getGdOrder(m[1]);
   if (!o) return notFound('工单不存在');
   if (gdWorkflow.get(o.id)?.workflow) return bad('请使用接收人确认及提交人验收流程更新工单');
+  if(req.user?.name!==o.receiver)return {__json:true,code:403,data:{error:'仅指定工单接收人可以更新状态'}};
   const st = String(body.status || '');
   if (!STATUS_LABEL[st]) return bad('非法状态');
+  if(st==='done'&&!gdWorkflow.deliverables(o.id).total)return bad('请先登记人工交付物，填写对应Bot ID或上传报告后再完成工单');
   const upd = updateGdOrder(o.id, { status: st, status_detail: String(body.detail || '') });
   if (st === 'done') {
     try { await notifyOrderDone(upd, body.detail ? `说明：${body.detail}` : ''); } catch { }

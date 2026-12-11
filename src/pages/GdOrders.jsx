@@ -1,3 +1,4 @@
+import GdDeliverables, { GdManualDelivery, deliveryHref } from '../components/GdDeliverables.jsx'
 import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState } from 'react'
 import { RefreshCw, Inbox, Clock, Loader2, CheckCircle2, XCircle, Download, Send } from 'lucide-react'
@@ -35,6 +36,8 @@ export default function GdOrders() {
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('')
   const [sel, setSel] = useState(null)
+  const [deliveryFocus,setDeliveryFocus]=useState('')
+  useEffect(()=>{if(sel?.id===deliveryFocus)document.getElementById('gd-deliverables')?.scrollIntoView({block:'start'})},[sel?.id,deliveryFocus])
   const [notifying, setNotifying] = useState(false)
   const [notice, setNotice] = useState('')
   const [now, setNow] = useState(() => new Date())
@@ -67,7 +70,8 @@ export default function GdOrders() {
   }, [params])
 
   const setStatus = async (id, status, detail = '') => {
-    await apiFetch(`/api/gd/orders/${id}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, detail }) })
+    const r = await apiFetch(`/api/gd/orders/${id}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, detail }) })
+    if(!r.ok){const d=await r.json();setNotice(d.error||'更新失败');return}
     await load(); await refreshSel(id)
   }
 
@@ -129,18 +133,18 @@ export default function GdOrders() {
           <caption className="sr-only">工单库</caption>
           <thead className="bg-secondary/50 text-muted-foreground">
             <tr>
-              {['工单编号', '创建人', '工单提交时间', '工单类型', '工单制作人', '工单状态', '租户id', '期望完成日期', '需求附件', '具体话术需求'].map(label => (
+              {['工单编号', '创建人', '工单提交时间', '工单类型', '工单制作人', '工单状态', '租户id', '期望完成日期', '需求附件', '具体话术需求', '交付物'].map(label => (
                 <th key={label} scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{label}</th>
               ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {loading && <tr><td colSpan={10} className="p-8 text-center text-muted-foreground">加载中…</td></tr>}
-            {!loading && !shown.length && <tr><td colSpan={10} className="p-8 text-center text-muted-foreground">暂无工单</td></tr>}
+            {loading && <tr><td colSpan={11} className="p-8 text-center text-muted-foreground">加载中…</td></tr>}
+            {!loading && !shown.length && <tr><td colSpan={11} className="p-8 text-center text-muted-foreground">暂无工单</td></tr>}
             {!loading && shown.map(o => (
               <tr key={o.id} className="align-top hover:bg-secondary/30 transition">
                 <td className="px-4 py-4">
-                  <button onClick={() => { setSel(o); setNotice('') }} className="font-mono text-xs text-primary hover:underline whitespace-nowrap" aria-label={`查看工单 ${o.id}`}>{o.id}</button>
+                  <button onClick={() => { setSel(o); setDeliveryFocus(''); setNotice('') }} className="font-mono text-xs text-primary hover:underline whitespace-nowrap" aria-label={`查看工单 ${o.id}`}>{o.id}</button>
                 </td>
                 <td className="px-4 py-4 whitespace-nowrap">{o.submitter && o.submitter !== '（未登录）' ? o.submitter : '未记录'}</td>
                 <td className="px-4 py-4 whitespace-nowrap text-xs text-muted-foreground">{gdCreatedAt(o.created_at)}</td>
@@ -160,6 +164,7 @@ export default function GdOrders() {
                   ))}</div> : <span className="text-muted-foreground">—</span>}
                 </td>
                 <td className="px-4 py-4 min-w-64 max-w-96 whitespace-pre-wrap break-words">{o.requirements || '—'}</td>
+                <td className="px-4 py-4 whitespace-nowrap">{o.deliverySummary?.directUrl?<a className="text-primary underline text-xs" href={deliveryHref(o.deliverySummary.directUrl)}>查看交付物 →</a>:<button className="text-primary underline text-xs" onClick={()=>{setSel(o);setDeliveryFocus(o.id);setNotice('')}}>{o.deliverySummary?.total?`查看交付集合（${o.deliverySummary.total}）`:'查看交付进度'}</button>}</td>
               </tr>
             ))}
           </tbody>
@@ -234,6 +239,8 @@ export default function GdOrders() {
                 )}
               </div>
 
+              <GdDeliverables key={`delivery-${sel.id}`} order={sel}/>
+              {!sel.workflow&&user?.name===sel.receiver&&!['cancelled','rejected'].includes(sel.status)&&<GdManualDelivery key={`manual-${sel.id}`} order={sel} onChange={o=>{setSel(o);load()}}/>}
               {sel.workflow ? <GdWorkflow order={sel} user={user} onChange={o=>{setSel(o);load()}}/> : <div className="flex flex-wrap gap-2">
                 {sel.notification?.status !== 'sent' && (
                   <button onClick={() => notifyCreated(sel.id)} disabled={notifying}

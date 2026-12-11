@@ -1,3 +1,5 @@
+import { validateManualDelivery } from '../src/gdOperationSpec.js';
+import { orderDeliverables, buildGdAnalytics, inferLegacyKind } from './gdartifacts.mjs';
 import { gapSummary } from '../src/gdGuidance.js';
 import { inheritPlan } from '../src/gdOperationSpec.js';
 import { createHash } from 'node:crypto';
@@ -10,8 +12,11 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
  db.exec(`CREATE TABLE IF NOT EXISTS gd_workflows(order_id TEXT PRIMARY KEY,submitter_id TEXT NOT NULL,submitter_identity TEXT NOT NULL,submitter_open_id TEXT,plan TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,confirmed_revision INTEGER,receiver_review TEXT,acceptance TEXT,updated_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS gd_jobs(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,revision INTEGER NOT NULL,op_id TEXT NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL,tasks TEXT NOT NULL DEFAULT '[]',error TEXT,delivery TEXT,updated_at TEXT NOT NULL,UNIQUE(order_id,revision,op_id));
  CREATE TABLE IF NOT EXISTS gd_outbox(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,event TEXT NOT NULL,target TEXT NOT NULL,recipient TEXT,text TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,result TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);`);
+ for(const [col,type] of [['execution_mode','TEXT'],['completed_at','TEXT']])if(!db.prepare('PRAGMA table_info(gd_jobs)').all().some(c=>c.name===col))db.exec(`ALTER TABLE gd_jobs ADD COLUMN ${col} ${type}`);
+ db.exec(`CREATE TABLE IF NOT EXISTS gd_legacy_deliveries(order_id TEXT PRIMARY KEY,kind TEXT NOT NULL,delivery TEXT NOT NULL,updated_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS gd_delivery_files(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,job_id TEXT NOT NULL,name TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL,actor TEXT NOT NULL,created_at TEXT NOT NULL);`);
  let jobsWorking=false,notificationsWorking=false;const analyzing=new Set();
- const get=id=>{const order=getOrder(id);if(!order)return null;const row=db.prepare('SELECT * FROM gd_workflows WHERE order_id=?').get(id);if(!row)return order;return {...order,workflow:{...row,plan:JSON.parse(row.plan),receiver_review:JSON.parse(row.receiver_review||'null'),acceptance:JSON.parse(row.acceptance||'null'),jobs:db.prepare('SELECT * FROM gd_jobs WHERE order_id=? AND revision=? ORDER BY rowid').all(id,row.revision).map(j=>({...j,tasks:JSON.parse(j.tasks),delivery:JSON.parse(j.delivery||'null')})),historyJobs:db.prepare('SELECT * FROM gd_jobs WHERE order_id=? AND revision!=? ORDER BY rowid').all(id,row.revision).map(j=>({...j,tasks:JSON.parse(j.tasks)})),notifications:db.prepare('SELECT * FROM gd_outbox WHERE order_id=? ORDER BY rowid DESC').all(id).map(n=>({...n,result:JSON.parse(n.result||'null')}))}};};
+ const get=id=>{const order=getOrder(id);if(!order)return null;const row=db.prepare('SELECT * FROM gd_workflows WHERE order_id=?').get(id);if(!row)return {...order,delivery_updated_at:db.prepare('SELECT updated_at FROM gd_legacy_deliveries WHERE order_id=?').get(id)?.updated_at||null};return {...order,workflow:{...row,plan:JSON.parse(row.plan),receiver_review:JSON.parse(row.receiver_review||'null'),acceptance:JSON.parse(row.acceptance||'null'),jobs:db.prepare('SELECT * FROM gd_jobs WHERE order_id=? AND revision=? ORDER BY rowid').all(id,row.revision).map(j=>({...j,tasks:JSON.parse(j.tasks),delivery:JSON.parse(j.delivery||'null')})),historyJobs:db.prepare('SELECT * FROM gd_jobs WHERE order_id=? AND revision!=? ORDER BY rowid').all(id,row.revision).map(j=>({...j,tasks:JSON.parse(j.tasks),delivery:JSON.parse(j.delivery||'null')})),notifications:db.prepare('SELECT * FROM gd_outbox WHERE order_id=? ORDER BY rowid DESC').all(id).map(n=>({...n,result:JSON.parse(n.result||'null')}))}};};
  const owner=(o,u)=>{if(!identity(u)||o.workflow.submitter_id!==identity(u))fail('仅工单提交人可以执行此操作',403);};
  const receiver=(o,u)=>{if(!u?.name||o.receiver!==u.name)fail('仅指定工单接收人可以执行此操作',403);};
  const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const r=fn();db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}};
@@ -24,10 +29,10 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
    db.prepare('INSERT OR IGNORE INTO gd_outbox(id,order_id,event,target,recipient,text,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run(id,o.id,event,target,recipient||null,text,now(),now());
  };
  const phase=(id,status,detail)=>updateOrder(id,{status,status_detail:detail});
- function resolveOperation(o,op){const resolved=structuredClone(op);for(const [k,v] of Object.entries(resolved.params)){const m=typeof v==='string'&&v.match(/^@([\w-]+)\.botId$/);if(m){const upstream=o.workflow.jobs.find(x=>x.op_id===m[1]);const t=upstream?.tasks?.[0];const state=t&&readTask(t);if(!state?.botId)throw Error('上游任务未提供botID');resolved.params[k]=state.botId;}}if(op.kind==='ao'){
+ function resolveOperation(o,op){const resolved=structuredClone(op);for(const [k,v] of Object.entries(resolved.params)){const m=typeof v==='string'&&v.match(/^@([\w-]+)\.botId$/);if(m){const upstream=o.workflow.jobs.find(x=>x.op_id===m[1]);const t=upstream?.tasks?.[0];const state=upstream?.execution_mode==='manual'?{botId:upstream.delivery?.botId}:t&&readTask(t);if(!state?.botId)throw Error('上游任务未提供botID');resolved.params[k]=state.botId;}}if(op.kind==='ao'){
   const evidence=(op.dependsOn||[]).map(id=>o.workflow.jobs.find(j=>j.op_id===id)).filter(j=>j?.kind==='zj');
   resolved.params.qcProblems=[];resolved.params.sourceTaskIds=[];
-  for(const j of evidence)for(const t of j.tasks){let r=readTask(t)?.delivery?.result;if(typeof r==='string'){try{r=JSON.parse(r);}catch{r=null;}}resolved.params.qcProblems.push(...(r?.issues?.issues||[]));resolved.params.sourceTaskIds.push(`zj:${t.id}`);}
+  for(const j of evidence){if(j.execution_mode==='manual'){resolved.params.requirementBrief=(resolved.params.requirementBrief||'')+'\n人工质检交付：'+(j.delivery?.detail||'')+(j.delivery?.artifactUrl?'\n报告：'+j.delivery.artifactUrl:'');resolved.params.sourceTaskIds.push(`gd-manual:${j.id}`);continue;}for(const t of j.tasks){let r=readTask(t)?.delivery?.result;if(typeof r==='string'){try{r=JSON.parse(r);}catch{r=null;}}resolved.params.qcProblems.push(...(r?.issues?.issues||[]));resolved.params.sourceTaskIds.push(`zj:${t.id}`);}}
  }return resolved;}
  async function init(id,user){const o=getOrder(id);if(!identity(user))fail('登录身份不完整，请重新登录后提交',403);
   db.prepare('INSERT INTO gd_workflows(order_id,submitter_id,submitter_identity,plan,updated_at) VALUES(?,?,?,?,?)').run(id,identity(user),json(user),json({summary:'正在理解需求与附件…',operations:[],materials:[],gaps:[]}),now());
@@ -80,9 +85,34 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
  function accept(id,user,body){const o=get(id);owner(o,user);if(o.status!=='awaiting_acceptance')fail('接收人确认通过后才能验收',409);if(typeof body.approved!=='boolean')fail('请选择验收通过或退回');if(!body.approved&&!String(body.detail||'').trim())fail('退回请填写原因');
   tx(()=>{db.prepare('UPDATE gd_workflows SET acceptance=?,updated_at=? WHERE order_id=?').run(json({approved:body.approved,detail:String(body.detail||''),actor:identity(user),at:now()}),now(),id);phase(id,body.approved?'done':'rework',body.approved?'提交人验收通过，工单完成':`提交人验收退回：${body.detail}`);queue(get(id),body.approved?'accepted':'rework','receiver',body.approved?'✅ 提交人验收通过，工单完成':'🔧 提交人验收退回，请处理',now());if(body.approved)queue(get(id),'closed','submitter','✅ 工单验收完成',now());});return get(id);
  }
- function manual(id,user,jobId,delivery){const o=get(id);receiver(o,user);const j=o.workflow.jobs.find(x=>x.id===jobId);if(!j||j.kind!=='flow'||!['manual','failed'].includes(j.status)||!['processing','task_failed','rework'].includes(o.status))fail('该操作不可提交人工交付');if(!String(delivery||'').trim())fail('请填写人工交付说明及产物链接');db.prepare("UPDATE gd_jobs SET status='done',delivery=?,error='',updated_at=? WHERE id=?").run(json({detail:String(delivery),actor:identity(user),at:now()}),now(),jobId);return get(id);}
+ function deliveryContext(id,user,jobId){const o=get(id);if(!o)fail('工单不存在',404);receiver(o,user);
+  if(!o.workflow){if(jobId!=='legacy'||['cancelled','rejected'].includes(o.status))fail('当前工单不可登记交付');return{o,j:{id:'legacy',kind:inferLegacyKind(o)}};}
+  const j=o.workflow.jobs.find(x=>x.id===jobId);if(!j||!['processing','task_failed','rework'].includes(o.status)||!['manual','failed'].includes(j.status)||(j.kind!=='flow'&&j.execution_mode!=='manual'))fail('请先将该操作转为人工处理，再提交交付物');return{o,j};
+ }
+ function manual(id,user,jobId,raw){const{o,j}=deliveryContext(id,user,jobId);const data=typeof raw==='string'?{detail:raw}:raw||{};
+  const files=db.prepare('SELECT * FROM gd_delivery_files WHERE order_id=? AND job_id=?').all(id,jobId),kind=!o.workflow?(data.kind||j.kind):j.kind;
+  if(o.workflow){const op=o.workflow.plan.operations.find(x=>x.id===j.op_id);if(op?.dependsOn?.some(dep=>o.workflow.jobs.find(x=>x.op_id===dep)?.status!=='done'))fail('请等待依赖操作完成后再提交交付');}
+  const delivery={...validateManualDelivery(kind,data,files),mode:'manual',actor:identity(user),at:now()};
+  if(!o.workflow)db.prepare('INSERT INTO gd_legacy_deliveries(order_id,kind,delivery,updated_at) VALUES(?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET kind=excluded.kind,delivery=excluded.delivery,updated_at=excluded.updated_at').run(id,kind,json(delivery),now());
+  else db.prepare("UPDATE gd_jobs SET status='done',execution_mode='manual',completed_at=?,delivery=?,error='',updated_at=? WHERE id=?").run(now(),json(delivery),now(),jobId);
+  return get(id);
+ }
+ function takeover(id,user,jobId,reason){const o=get(id);if(!o?.workflow)fail('历史工单可直接登记人工交付');receiver(o,user);const j=o.workflow.jobs.find(x=>x.id===jobId);
+  if(!j||!['waiting','failed'].includes(j.status)||!['processing','task_failed','rework'].includes(o.status))fail('仅待执行或失败的操作可转人工处理；执行中的任务请先等待结束',409);
+  if(j.tasks.some(t=>readTask(t)?.status==='running'))fail('关联自动化任务仍在执行，不能转人工',409);
+  if(!String(reason||'').trim())fail('请说明转人工原因，例如：自动取数失败，由运营人工生成报告');
+  db.prepare("UPDATE gd_jobs SET status='manual',execution_mode='manual',delivery=?,updated_at=? WHERE id=?").run(json({mode:'manual',takeoverReason:String(reason).slice(0,3000),previousDelivery:j.delivery}),now(),jobId);phase(id,'processing','该操作已由接收人接手，等待提交人工交付物');return get(id);
+ }
+ function registerDeliveryFiles(id,user,jobId,files){deliveryContext(id,user,jobId);const existing=db.prepare('SELECT count(*) n FROM gd_delivery_files WHERE order_id=? AND job_id=?').get(id,jobId).n;if(existing+files.length>20)fail('每项操作最多20个交付文件');
+  tx(()=>{for(const f of files)db.prepare('INSERT INTO gd_delivery_files(id,order_id,job_id,name,path,size,actor,created_at) VALUES(?,?,?,?,?,?,?,?)').run(f.id,id,jobId,f.name,f.path,f.size,identity(user),now());});return {...deliverables(id),uploadedFiles:deliveryFiles(id,jobId).files};
+ }
+ function deliveryFiles(id,jobId){if(!get(id))fail('工单不存在',404);return{files:db.prepare('SELECT id,name,size FROM gd_delivery_files WHERE order_id=? AND job_id=?').all(id,jobId).map(f=>({...f,url:`/api/gd/orders/${id}/delivery-files/${f.id}`}))};}
+ function deliveryFile(id,fileId){return db.prepare('SELECT * FROM gd_delivery_files WHERE order_id=? AND id=?').get(id,fileId);}
+ function deliverables(id){const o=get(id);if(!o)fail('工单不存在',404);return orderDeliverables(o,{readTask,files:db.prepare('SELECT * FROM gd_delivery_files WHERE order_id=?').all(id),legacy:db.prepare('SELECT * FROM gd_legacy_deliveries WHERE order_id=?').get(id)});}
+ function analytics(filters){const orders=db.prepare('SELECT id FROM gd_orders').all().map(x=>get(x.id)).filter(Boolean),legacy=new Map(db.prepare('SELECT * FROM gd_legacy_deliveries').all().map(d=>[d.order_id,d])),automatic=new Map();for(const o of orders)if(!o.workflow&&!legacy.has(o.id)&&o.auto_task?.taskId&&readTask({id:o.auto_task.taskId,module:o.auto_task.module})?.status==='done')automatic.set(o.id,inferLegacyKind(o));return buildGdAnalytics(orders,filters,legacy,automatic);}
+
  async function retry(id,user,jobId){const o=get(id);receiver(o,user);if(!['task_failed','rework','processing'].includes(o.status))fail('当前工单不能重试任务',409);const j=o.workflow.jobs.find(x=>x.id===jobId);if(!j||!['failed','done'].includes(j.status))fail('任务不支持重试');
-  if(j.kind==='flow'){db.prepare("UPDATE gd_jobs SET status='manual',updated_at=? WHERE id=?").run(now(),jobId);}else{const tasks=await dispatch({action:'retry',job:j,op:resolveOperation(o,o.workflow.plan.operations.find(x=>x.id===j.op_id)),order:o});db.prepare("UPDATE gd_jobs SET status='running',tasks=?,error='',updated_at=? WHERE id=?").run(json(tasks||j.tasks),now(),jobId);}
+  if(j.kind==='flow'||j.execution_mode==='manual'){db.prepare("UPDATE gd_jobs SET status='manual',updated_at=? WHERE id=?").run(now(),jobId);}else{const tasks=await dispatch({action:'retry',job:j,op:resolveOperation(o,o.workflow.plan.operations.find(x=>x.id===j.op_id)),order:o});db.prepare("UPDATE gd_jobs SET status='running',tasks=?,error='',updated_at=? WHERE id=?").run(json(tasks||j.tasks),now(),jobId);}
   phase(id,'processing','接收人发起返工或重试，完成后重新确认');return get(id);
  }
  function resubmit(id,user,detail){const o=get(id);receiver(o,user);if(o.status!=='rework')fail('当前工单不是返工状态',409);if(o.workflow.jobs.some(j=>j.status!=='done'))fail('仍有未完成操作');if(!String(detail||'').trim())fail('请说明返工处理结果');phase(id,'awaiting_receiver',`返工处理完成：${detail}`);queue(get(id),'receiver_review','receiver','📦 返工交付待确认',now());return get(id);}
@@ -98,7 +128,7 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
  function retryNotifications(id,user){const o=get(id);if(!o.workflow)fail('历史工单请使用原补发入口');if(o.workflow.submitter_id!==identity(user))receiver(o,user);db.prepare("UPDATE gd_outbox SET status='pending',next_at=0 WHERE order_id=? AND status='failed'").run(id);void tick();return get(id);}
  async function processJobs(){const rows=db.prepare("SELECT * FROM gd_jobs WHERE status IN ('waiting','dispatching','running') ORDER BY rowid").all();
   for(const j of rows){const o=get(j.order_id);if(!['processing','task_failed'].includes(o?.status)||j.revision!==o.workflow.revision)continue;const op=o.workflow.plan.operations.find(x=>x.id===j.op_id);try{
-   if(j.status==='running'){const tasks=JSON.parse(j.tasks);const states=tasks.map(t=>readTask(t));if(states.some(x=>!x))throw Error('关联任务不存在，请联系接收人核查');if(states.some(x=>x.status==='failed'))throw Error(states.filter(x=>x.status==='failed').map(x=>x.error||'自动化任务失败').join('；'));if(states.length&&states.every(x=>x.status==='done'))db.prepare("UPDATE gd_jobs SET status='done',delivery=?,updated_at=? WHERE id=?").run(json(states.map(x=>x.delivery||null)),now(),j.id);continue;}
+   if(j.status==='running'){const tasks=JSON.parse(j.tasks);const states=tasks.map(t=>readTask(t));if(states.some(x=>!x))throw Error('关联任务不存在，请联系接收人核查');if(states.some(x=>x.status==='failed'))throw Error(states.filter(x=>x.status==='failed').map(x=>x.error||'自动化任务失败').join('；'));if(states.length&&states.every(x=>x.status==='done'))db.prepare("UPDATE gd_jobs SET status='done',execution_mode='automatic',completed_at=COALESCE(completed_at,?),delivery=?,updated_at=? WHERE id=?").run(now(),json(states.map(x=>x.delivery||null)),now(),j.id);continue;}
    const deps=(op.dependsOn||[]).map(id=>o.workflow.jobs.find(x=>x.op_id===id));if(deps.some(x=>x?.status!=='done'))continue;
    const resolved=resolveOperation(o,op);
    db.prepare("UPDATE gd_jobs SET status='dispatching',updated_at=? WHERE id=?").run(now(),j.id);
@@ -167,5 +197,5 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
   const timer=setInterval(()=>void tick(),2000);timer.unref();return()=>clearInterval(timer);
  }
 
- return {get,init,save,preview,reanalyze,confirm,review,accept,manual,retry,resubmit,bind,reopen,retryNotifications,tick,start};
+ return {deliverables,analytics,takeover,deliveryContext,registerDeliveryFiles,deliveryFiles,deliveryFile,get,init,save,preview,reanalyze,confirm,review,accept,manual,retry,resubmit,bind,reopen,retryNotifications,tick,start};
 }

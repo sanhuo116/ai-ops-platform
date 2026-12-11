@@ -146,3 +146,37 @@ export function inheritPlan(plan, order, previousOrder) {
   }
   return { ...plan, operations }
 }
+
+// 人工交付按操作类型提供最少必要信息，文件上传与产物链接可二选一。
+export const GD_MANUAL_DELIVERY = {
+  prompt: { fields: [['botId','交付Bot ID','例如：6634220']], required: ['botId'] },
+  flow: { fields: [['botId','交付Bot ID','例如：6634220'],['artifactUrl','流程图或话术包链接','也可在下方上传文件']], required: ['botId'] },
+  kw: { fields: [['artifactUrl','知识库／关键词文件链接','也可在下方上传Excel']], artifact: true },
+  xs: { fields: [['botId','目标Bot ID（可选）','例如：6634220'],['artifactUrl','相似问知识库文件链接','也可在下方上传Excel']], artifact: true },
+  xj: { fields: [['artifactUrl','巡检报告链接','也可在下方上传Word或PDF']], artifact: true },
+  zj: { fields: [['botId','质检Bot ID','例如：6634220'],['artifactUrl','质检报告链接','也可在下方上传报告']], required: ['botId'], artifact: true },
+  ao: { fields: [['botId','优化后Bot ID','例如：6634220'],['artifactUrl','优化说明或报告链接（可选）','也可上传优化记录']], required: ['botId'] },
+  saas: { fields: [['botId','优化后Bot ID','例如：6634220'],['artifactUrl','巡检／优化报告链接','也可上传报告']], required: ['botId'], artifact: true },
+  private: { fields: [['botId','交付Bot ID（可选）','例如：6634220'],['artifactUrl','优化话术包或报告链接','也可上传ZIP或报告']], artifact: true },
+  lt: { fields: [['objectId','创建的分支／知识库ID','例如：64020'],['sceneId','导入的场景ID','例如：659'],['artifactUrl','查看链接（可选）','可填写配置页面链接']], required: ['objectId','sceneId'] },
+}
+export function safeDeliveryHref(value) {
+  const text = String(value || '').trim()
+  if (!text || /[\u0000-\u0020\\]/.test(text)) return ''
+  if (/^\/(?!\/)/.test(text)) return text
+  try { const u = new URL(text); return ['http:','https:'].includes(u.protocol) && !u.username && !u.password ? u.href : '' } catch { return '' }
+}
+export function validateManualDelivery(kind, raw, files = []) {
+  const spec = GD_MANUAL_DELIVERY[kind]
+  if (!spec) throw new Error('请选择交付的操作类型')
+  const out = { detail: String(raw?.detail || '').trim().slice(0,10000) }
+  if (!out.detail) throw new Error('请说明完成内容，例如：已制作燃气接待流程，Bot 6634220，可按附件用例验收')
+  for (const [key,label] of spec.fields) {
+    out[key] = String(raw?.[key] || '').trim()
+    if (spec.required?.includes(key) && !out[key]) throw new Error(`请填写${label}，例如：${key==='sceneId'?'659':key==='objectId'?'64020':'6634220'}`)
+    if (['botId','sceneId','objectId'].includes(key) && out[key] && !/^[1-9]\d{0,17}$/.test(out[key])) throw new Error(`${label}应为有效数字编号，请勿填写名称或网页地址`)
+    if (key==='artifactUrl' && out[key] && !safeDeliveryHref(out[key])) throw new Error('产物链接需为有效的http或https地址，也可直接上传交付文件')
+  }
+  if (spec.artifact && !out.artifactUrl && !files.length) throw new Error('请提供交付文件或产物链接，例如：上传巡检报告.docx，或粘贴飞书文档链接')
+  return out
+}

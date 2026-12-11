@@ -9,7 +9,7 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
  const lookup={demo:demo.getDemoTask,kw:s.getKwBatch,xs:xs.getXsTask,xj:xj.getRequest,zj:zj.getZjTask,ao:ao.getAoTask,saas:s.getTask,private:s.getSyTask,lt:s.getLtTask};
  const urls={demo:'/demo/tasks',kw:'/kw/batch/tasks',xs:'/xs/tasks',xj:'/xj/reports',zj:'/zj/tasks',ao:'/ao/tasks',saas:'/tasks',private:'/sy/tasks',lt:'/lt'};
  const taskUrl=(module,id)=>module==='lt'?`/lt/${lookup.lt(id)?.kind==='branch'?'branch':'question'}`:urls[module]+(!['lt','xj'].includes(module)?`/${id}`:'');
- function readTask(t){const r=lookup[t.module]?.(t.id);if(!r)return null;const failed=['failed','error','blocked'].includes(r.status)||(t.module==='kw'&&r.failed>0&&r.done+r.failed>=r.total);return{status:failed?'failed':['done','success'].includes(r.status)?'done':'running',error:r.error||r.stage_detail||'',botId:r.bot_id||'',prompt:r.prompt_text||'',delivery:{id:t.id,module:t.module,url:t.url,result:r.result||null,report:r.report_name||'',progress:r.progress}};}
+ function readTask(t){const r=lookup[t.module]?.(t.id);if(!r)return null;const failed=['failed','error','blocked'].includes(r.status)||(t.module==='kw'&&r.failed>0&&r.done+r.failed>=r.total);return{status:failed?'failed':['done','success'].includes(r.status)?'done':'running',error:r.error||r.stage_detail||'',botId:r.export_bot_id||r.bot_id||'',prompt:r.prompt_text||'',delivery:{id:t.id,module:t.module,url:t.url,botId:r.export_bot_id||r.bot_id||'',sceneId:r.scene_id||'',result:r.result||null,report:r.report_name||'',progress:r.progress}};}
 
  async function materialInput(op,order){
   const attachments=fileIndexes(op.params.materialFiles,order.attachments).map(i=>order.attachments[i]);

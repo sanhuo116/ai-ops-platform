@@ -4,6 +4,22 @@ export function registerGdWorkflowRoutes(route,workflow,{ok,parseMultipartAll,cr
  const wrap=fn=>async(...args)=>{try{return ok(await fn(...args));}catch(e){return{__json:true,code:e.status||400,data:{error:e.message}};}};
  const w=id=>{const o=workflow.get(id);if(!o?.workflow)throw Error('该工单尚无需求确认流程');return o;};
  route('GET',/^\/api\/gd\/operations$/,()=>ok(GD_OPERATIONS));
+ route('GET',/^\/api\/gd\/analytics$/,wrap((_m,_b,q)=>workflow.analytics(Object.fromEntries(q))));
+ route('GET',/^\/api\/gd\/orders\/([\w-]+)\/deliverables$/,wrap(m=>workflow.deliverables(m[1])));
+ route('POST',/^\/api\/gd\/orders\/([\w-]+)\/manual-delivery$/,wrap((m,b,_q,req)=>workflow.manual(m[1],req.user,'legacy',b)));
+ route('POST',/^\/api\/gd\/orders\/([\w-]+)\/jobs\/([\w-]+)\/takeover$/,wrap((m,b,_q,req)=>workflow.takeover(m[1],req.user,m[2],b.reason)));
+ route('GET',/^\/api\/gd\/orders\/([\w-]+)\/jobs\/([\w-]+)\/delivery-files$/,wrap(m=>workflow.deliveryFiles(m[1],m[2])));
+ route('POST',/^\/api\/gd\/orders\/([\w-]+)\/jobs\/([\w-]+)\/delivery-files$/,wrap(async(m,_b,_q,req,headers)=>{
+  workflow.deliveryContext(m[1],req.user,m[2]);
+  const boundary=(headers['content-type']||'').match(/boundary=([^;]+)/);if(!boundary)throw Error('请选择交付文件');
+  const parsed=await parseMultipartAll(req,boundary[1]);if(!parsed.files.length||parsed.files.length>20||parsed.files.some(f=>f.content.length>50*1024*1024))throw Error('每项最多20个交付文件，单文件不超过50MB');
+  const dir=path.join(uploadDir,m[1],'deliveries',m[2]);fs.mkdirSync(dir,{recursive:true});const files=[];
+  try{for(const f of parsed.files){const id=randomUUID(),name=path.basename(f.name).replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').slice(0,120)||'交付文件',dest=path.join(dir,id);fs.writeFileSync(dest,f.content,{mode:0o600});files.push({id,name,path:dest,size:f.content.length});}return workflow.registerDeliveryFiles(m[1],req.user,m[2],files);}catch(e){for(const f of files)fs.rmSync(f.path,{force:true});throw e;}
+ }));
+ route('GET',/^\/api\/gd\/orders\/([\w-]+)\/delivery-files\/([\w-]+)$/, (m,_b,_q,_req,_h,res)=>{
+  const f=workflow.deliveryFile(m[1],m[2]);if(!f||!fs.existsSync(f.path))return {__json:true,code:404,data:{error:'交付文件不存在'}};
+  res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`,'X-Content-Type-Options':'nosniff'});fs.createReadStream(f.path).pipe(res);
+ });
  route('POST',/^\/api\/gd\/orders$/,wrap(async(m,body,q,req,headers)=>{
   const bm=(headers['content-type']||'').match(/boundary=([^;]+)/);let fields=body||{},files=[];
   if(bm){const p=await parseMultipartAll(req,bm[1]);fields=p.fields;files=p.files;}
@@ -21,7 +37,7 @@ export function registerGdWorkflowRoutes(route,workflow,{ok,parseMultipartAll,cr
   for(const k of ['type','media','version','engine','receiver','requirements','tenant_id','tenant_name','bot_id','period','due_date','title','remarks'])order[k]=String(fields[k]||'').trim();
   createOrder(id,order);const o=await workflow.init(id,req.user);return{id,order:o};
  }));
- route('GET',/^\/api\/gd\/orders$/,wrap((_m,_b,q)=>listOrders({limit:q.get('limit')||500}).map(o=>workflow.get(o.id))));
+ route('GET',/^\/api\/gd\/orders$/,wrap((_m,_b,q)=>listOrders({limit:q.get('limit')||500}).map(o=>{const d=workflow.deliverables(o.id);return{...workflow.get(o.id),deliverySummary:{total:d.total,directUrl:d.directUrl,completedJobs:d.completedJobs}};})));
  route('GET',/^\/api\/gd\/orders\/([\w-]+)$/,wrap(m=>workflow.get(m[1])||(()=>{throw Error('工单不存在');})()));
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/plan-preview$/,wrap((m,b,_q,req)=>workflow.preview(m[1],req.user,b)));
  route('PUT',/^\/api\/gd\/orders\/([\w-]+)\/plan$/,wrap((m,b,_q,req)=>workflow.save(m[1],req.user,b)));
@@ -33,7 +49,7 @@ export function registerGdWorkflowRoutes(route,workflow,{ok,parseMultipartAll,cr
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/resubmit$/,wrap((m,b,_q,req)=>workflow.resubmit(m[1],req.user,b.detail)));
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/notification-identity$/,wrap((m,b,_q,req)=>workflow.bind(m[1],req.user,b.openId)));
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/notifications-retry$/,wrap((m,_b,_q,req)=>workflow.retryNotifications(m[1],req.user)));
- route('POST',/^\/api\/gd\/orders\/([\w-]+)\/jobs\/([\w-]+)\/(deliver|retry)$/,wrap((m,b,_q,req)=>m[3]==='deliver'?workflow.manual(m[1],req.user,m[2],b.detail):workflow.retry(m[1],req.user,m[2])));
+ route('POST',/^\/api\/gd\/orders\/([\w-]+)\/jobs\/([\w-]+)\/(deliver|retry)$/,wrap(async(m,b,_q,req)=>{const o=m[3]==='deliver'?workflow.manual(m[1],req.user,m[2],b):await workflow.retry(m[1],req.user,m[2]);void workflow.tick();return o;}));
  route('POST',/^\/api\/gd\/orders\/([\w-]+)\/attachments$/,wrap(async(m,_b,_q,req,headers)=>{
   const o=w(m[1]);if(!req.user?.id||o.workflow.submitter_id!==`account:${req.user.id}`)throw Error('仅提交人可补充材料');if(!['needs_info','awaiting_scope'].includes(o.status))throw Error('当前状态不可变更材料');
   const bm=(headers['content-type']||'').match(/boundary=([^;]+)/);if(!bm)throw Error('请选择附件');const p=await parseMultipartAll(req,bm[1]);if(!p.files.length)throw Error('请选择附件');
