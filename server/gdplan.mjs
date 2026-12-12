@@ -1,3 +1,4 @@
+import { isVoiceReport, reportDirection } from '../src/xjReportSpec.js';
 import { reportRange } from './xjrange.mjs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -69,10 +70,9 @@ export function validatePlan(order,plan) {
       for(const [k,n] of [['tenantId','租户ID'],['templateId','报告模板'],['periodStart','开始日期'],['periodEnd','结束日期']])need(k,n);
       if(String(p.periodStart||'').trim()&&String(p.periodEnd||'').trim())try{reportRange(p.periodStart,p.periodEnd);}catch(e){const start=String(p.periodStart).trim(),date=new Date(start+'T00:00:00Z'),badStart=!/^\d{4}-\d{2}-\d{2}$/.test(start)||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==start;add(`${label}：${e.message}`,badStart?'periodStart':'periodEnd');}
       const files=resolveAttachmentRefs(p.reportFiles,order.attachments||[]).indexes.map(i=>order.attachments?.[i]).filter(Boolean),exts=files.map(f=>f.name.toLowerCase().split('.').pop());
-      if(p.templateId==='saas-general'){need('table','呼入或外呼');if(!files.length)need('tenantId','取数租户');}if(p.botId)bot();
+      if(isVoiceReport(p.templateId)){need('table','呼入或外呼');try{if(p.table)reportDirection(p.templateId,p.table);}catch(e){add(`${label}：${e.message}`,'table');}if(!files.length)need('tenantId','取数租户');}if(p.botId)bot();
       if(p.templateId==='hangzhou-shebao'&&(!p.metricsJson||!exts.includes('docx')||exts.filter(x=>['png','jpg','jpeg'].includes(x)).length!==7))add(`${label}：杭州模板需要指标、上月DOCX与7张图表`);
       if(p.templateId==='text-project'&&!p.metricsJson&&!exts.includes('json'))add(`${label}：文本模板需要指标JSON`);
-      if(p.templateId==='yuhang-shebao'&&exts.filter(x=>['xlsx','xls','csv'].includes(x)).length<2)add(`${label}：余杭模板需要通话与知识库命中两份表格`);
       if(p.metricsJson){try{JSON.parse(p.metricsJson);}catch{add(`${label}：指标JSON无效`);}}
     }
     if(o.kind==='ao')for(const d of o.dependsOn||[]){const up=selected.find(x=>x.id===d&&x.kind==='zj');if(up&&(!p.table||up.params?.table!==p.table))add(`${label}：上游质检与优化须为同一通话方向`, 'table');}

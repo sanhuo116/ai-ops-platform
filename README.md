@@ -51,19 +51,21 @@
 
 | 模板 | skill | 状态 |
 |---|---|---|
-| 通用模板（语音 SaaS） | `qushu-xunjian`（取数，可选）→ `saas-xunjian-tongyong` → generate_report.py | ✅ 已接入 |
+| 外呼通用 / 呼入通用 | `qushu-xunjian`（取数，可选）→ `saas-xunjian-tongyong` → generate_report.py | ✅ 已接入 |
 | 杭州社保（文本） | `hangzhoushebao-report` → generate_hangzhoushebao_report.py | ✅ 已接入 |
 | 文本项目通用模板 | `chatbot-xjbg` → generate_text_project_report.py（泛化版） | ✅ 已接入 |
-| 余杭社保（语音私有化） | `yuhangshebao-report` → generate_yuhangshebao_report.py | ✅ 已接入 |
+| 余杭社保（呼入） | `qushu-xunjian` → `saas-xunjian-tongyong` → generate_report.py | ✅ 统一呼入流程，忽略旧 skill |
 
-四个模板输入契约不同，提交表单按模板动态切换：
+页面按呼入巡检、外呼巡检、文本巡检选择，只显示必要字段；语音统一选择自动取数或上传，客户名称和补充要求收进“更多选项”。余杭社保在呼入模板下选择，流程与通用呼入一致：
 
 | 模板 | 必填输入 | 产物 |
 |---|---|---|
-| 通用模板（语音 SaaS） | 通话记录（上传 或 租户号+报告起止日期自动取数） | 巡检报告 DOCX |
+| 外呼通用 / 呼入通用 | 通话记录（上传 或 租户号+报告起止日期自动取数） | 巡检报告 DOCX |
 | 杭州社保 | 指标 JSON（表单填写）+ 上月报告 DOCX 模板 + 恰好 7 张图表截图（按图表顺序） | 数据分析报告 DOCX |
 | 文本项目 | 巡检指标 JSON（表单填写或上传 .json）+ 案例截图（可选） | 巡检报告 DOCX |
-| 余杭社保 | 通话记录 Excel（含线路名称/请求人机切换列）+ 知识库命中 Excel | 巡检报告 DOCX + 知识库统计 XLSX |
+| 余杭社保（呼入） | 通话记录（上传Excel/CSV 或 租户ID+周期自动取数） | 通用巡检报告 DOCX |
+
+呼入模板 `voice-inbound` 和 `yuhang-shebao` 锁定呼入，只查询 `dwd_call_inbound_instance_sh_di` 与 `dwd_call_byrobotprod_inbound_instance_log_di`；外呼查询 `dwd_call_call_instance_sh_di`。模板、自动取数、缓存、工单参数、报告方向统一校验，不会因无数据换方向。呼入复用外呼生成器、报告结构和图表，仅使用呼入来源与方向措辞。旧 `saas-general` 仍接受显式呼入以兼容历史工单；旧余杭任务重试走通用呼入执行器，不再依赖 `yuhangshebao-report`、第二份知识库表或双交付物。历史产物保留，重新执行只展示本次通用报告。回归：`node --test tests/xj-form.test.mjs tests/xj-range.test.mjs tests/report-runtime.test.mjs`。
 
 产物落盘 `data/xj-reports/output/<任务id>/`（每任务独立目录，支持多产物），取数 Excel 和范围对账清单在 `data/xj-reports/fetch/<id>/<tenant>_<start>-<end>/`，执行日志在 `data/xj-reports/runs/<id>/runner.log`。
 

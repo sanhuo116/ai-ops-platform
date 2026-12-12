@@ -1,3 +1,4 @@
+import { XJ_TEMPLATES, isVoiceReport, reportDirection } from '../src/xjReportSpec.js';
 import {requireCallDirection,callDirectionLabel,CALL_TABLES} from './calldirection.mjs';
 import { reportRange } from './xjrange.mjs';
 import { createHash } from 'node:crypto';
@@ -35,11 +36,6 @@ const EXECUTORS = {
     script: skillFile('hangzhoushebao-report', 'scripts/generate_hangzhoushebao_report.py'),
     titleSuffix: '社保数据分析报告',
   },
-  'yuhangshebao-report': {
-    kind: 'python',
-    script: skillFile('yuhangshebao-report', 'scripts/generate_yuhangshebao_report.py'),
-    titleSuffix: '社保呼入巡检报告',
-  },
   'chatbot-xjbg': {
     kind: 'python',
     script: skillFile('chatbot-xjbg', 'scripts/generate_text_project_report.py'),
@@ -47,30 +43,7 @@ const EXECUTORS = {
   },
 };
 
-// 各模板的输入契约与执行参数（与 codex 版 templateCatalog 对齐）
-// inputs.files: 期望的上传文件槽位（key → 说明）；amount: 最少需要几份
-export const TEMPLATE_EXEC = {
-  'saas-general': {
-    skill: 'saas-xunjian-tongyong', taskName: '语音saas巡检', ready: true,
-    inputs: { kind: 'calls', label: '通话记录', min: 1, desc: '按通话方向提供呼入或外呼通话记录 Excel/CSV' },
-  },
-  'hangzhou-shebao': {
-    skill: 'hangzhoushebao-report', taskName: '杭州社保巡检', ready: true,
-    inputs: { kind: 'metrics-json+images', label: '指标JSON + 7张截图', min: 2,
-      desc: 'metrics JSON（表单字段自动生成）+ 上月报告 DOCX 模板 + 7 张图表截图（顺序：总览/轮次/日接待/日咨询/环图/周分布/时段）',
-      needsTemplate: true, imageCount: 7 },
-  },
-  'text-project': {
-    skill: 'chatbot-xjbg', taskName: '文本项目巡检', ready: true,
-    inputs: { kind: 'metrics-json+cases', label: '指标JSON + 案例截图(可选)', min: 1,
-      desc: '巡检指标 JSON（表单字段自动生成）+ 待优化/优秀案例截图（可选）' },
-  },
-  'yuhang-shebao': {
-    skill: 'yuhangshebao-report', taskName: '余杭社保巡检', ready: true,
-    inputs: { kind: 'calls+knowledge', label: '通话记录 + 知识库命中', min: 2,
-      desc: '通话记录 Excel（含线路名称、请求人机切换列）+ 知识库命中 Excel（知识库名称、命中次数）' },
-  },
-};
+export const TEMPLATE_EXEC = XJ_TEMPLATES;
 
 export function readFetchCache(dir,tenant,start,end,direction,botId=null){
   try{
@@ -144,11 +117,10 @@ function collectOutputs(outDir) {
 }
 
 /**
- * 按模板组装执行命令。四种模板四种契约：
- * - saas-general：generate_report.py --calls … --customer-name --output --period
+ * 按模板组装执行命令。语音模板统一使用通话记录；文本模板按各自输入契约：
+ * - saas-general / voice-inbound / yuhang-shebao：generate_report.py --calls … --customer-name --output --period
  * - hangzhou-shebao：模板 DOCX + metrics JSON + 恰好 7 图
  * - text-project：metrics JSON（案例截图路径写进 JSON）
- * - yuhang-shebao：--calls 通话记录 --knowledge 知识库命中 --year --month
  */
 async function buildExecutorArgs(rec, exec, cfg, files, callFile, runDir) {
   const id = rec.id;
@@ -160,7 +132,9 @@ async function buildExecutorArgs(rec, exec, cfg, files, callFile, runDir) {
   const periodZh = periodZhOf(rec);
 
   switch (rec.template_id) {
-    case 'saas-general': {
+    case 'saas-general':
+    case 'voice-inbound':
+    case 'yuhang-shebao': {
       const outPath = path.join(outDir, `${rec.tenant}巡检报告.docx`);
       const args = [cfg.script, '--calls', callFile.abs, '--customer-name', rec.tenant, '--output', outPath, '--call-direction', requireCallDirection(rec.call_direction)];
       if (periodZh) args.push('--period', periodZh);
@@ -214,16 +188,6 @@ async function buildExecutorArgs(rec, exec, cfg, files, callFile, runDir) {
       const outPath = path.join(outDir, `${rec.tenant}AI巡检报告.docx`);
       return [cfg.script, '--data', dataPath, '--output', outPath];
     }
-    case 'yuhang-shebao': {
-      // 双 Excel：通话记录（含线路名称/请求人机切换列）+ 知识库命中
-      const callsFile = callFile || picked.sheets[0];
-      const kbFile = picked.sheets.find(f => f.abs !== callsFile?.abs);
-      if (!callsFile) throw new Error('余杭社保模板需要上传通话记录 Excel');
-      if (!kbFile) throw new Error('余杭社保模板需要同时上传知识库命中 Excel（第二份表格文件）');
-      const outDirYh = path.join(outDir, 'yuhang');
-      return [cfg.script, '--calls', callsFile.abs, '--knowledge', kbFile.abs,
-        '--year', String(year), '--month', String(month), '--output-dir', outDirYh];
-    }
     default:
       throw new Error(`模板 ${rec.template_id} 没有对应的执行组装逻辑`);
   }
@@ -249,15 +213,21 @@ export async function runRequest(id, log = () => { }) {
       throw new Error(`模板 ${rec.template_id}（${rec.skill}）尚未接入执行器，暂时无法生成报告`);
     }
 
+    if (isVoiceReport(rec.template_id)) {
+      rec.call_direction = reportDirection(rec.template_id, rec.template_id === 'yuhang-shebao' ? 'inbound' : rec.call_direction);
+      updateRequest(id, { call_direction: rec.call_direction, skill: exec.skill });
+    }
+
     // 收集上传文件（xj_uploads/<id>/ 下；取数模式下可为空）
     const files = JSON.parse(rec.files || '[]');
     const tenantId = String(rec.tenant_id || '').trim();
     const range=reportRange(rec.period_start,rec.period_end,String(rec.period_ym||''));
     rec.period_start=range.start;rec.period_end=range.end;
-    let callFile = files[0] || null;
+    const sheets = files.filter(f => /\.(xlsx?|csv)$/i.test(f.name));
+    let callFile = (isVoiceReport(rec.template_id) ? sheets.find(f => /通话|calls/i.test(f.name)) || sheets[0] : files[0]) || null;
 
     // 日期完整传给执行器。日期专属目录和对账清单防止复用旧整月/其他范围文件。
-    if (!callFile && tenantId && rec.template_id==='saas-general') {
+    if (!callFile && tenantId && isVoiceReport(rec.template_id)) {
       if(!/^\d+$/.test(tenantId))throw Error('取数租户号须为数字');
       updateRequest(id, { stage: 'fetching' });
       const qushuScript = process.env.QUSHU_XUNJIAN_SCRIPT || skillFile('qushu-xunjian', 'scripts/fetch_outbound.py');
@@ -316,7 +286,7 @@ export async function runRequest(id, log = () => { }) {
     fs.closeSync(logFd);
 
     // 收集产物：output 目录下本次任务新增的文件（支持多产物）
-    const produced = collectOutputs(path.join(OUT_DIR, id));
+    const produced = collectOutputs(path.join(OUT_DIR, id)).filter(p => !isVoiceReport(rec.template_id) || p.abs === path.join(OUT_DIR, id, `${rec.tenant}巡检报告.docx`));
     if (code !== 0 || !produced.length) {
       throw new Error(`报告生成失败（exit=${code}），详见执行日志`);
     }

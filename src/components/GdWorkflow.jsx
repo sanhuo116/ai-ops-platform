@@ -8,7 +8,7 @@ import { understandingPoints, selectOperation, confirmProposedPlan } from '../gd
 const inputClass='w-full rounded-lg border border-border bg-background px-3 py-2 text-sm disabled:opacity-70'
 const buttonClass='rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50'
 const primaryClass='rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50'
-const values={fetch:'平台取数',upload:'上传记录',outbound:'外呼',inbound:'呼入',called:'已有通话',draft:'尚无通话',branch:'分支',question:'知识库',wenlv:'文旅',ranqi:'燃气',yiyuan:'医院',shebao:'社保',fanzha:'反诈',yibao:'医保',xinfang:'信访',yunyingshang:'运营商',yinhang:'银行',other:'其他','saas-general':'语音SaaS通用','text-project':'文本项目','hangzhou-shebao':'杭州社保','yuhang-shebao':'余杭社保'}
+const values={fetch:'平台取数',upload:'上传记录',outbound:'外呼',inbound:'呼入',called:'已有通话',draft:'尚无通话',branch:'分支',question:'知识库',wenlv:'文旅',ranqi:'燃气',yiyuan:'医院',shebao:'社保',fanzha:'反诈',yibao:'医保',xinfang:'信访',yunyingshang:'运营商',yinhang:'银行',other:'其他','voice-inbound':'呼入通用','saas-general':'外呼通用（兼容历史呼入）','text-project':'文本项目','hangzhou-shebao':'杭州社保','yuhang-shebao':'余杭社保（呼入）'}
 const jobLabels={waiting:'等待依赖或排队',dispatching:'派发中',running:'执行中',manual:'待人工制作',done:'已完成',failed:'失败'}
 const arrayValue=v=>{if(Array.isArray(v))return v;try{const a=JSON.parse(v||'[]');return Array.isArray(a)?a:[]}catch{return []}}
 export function HighlightedText({text,order}){

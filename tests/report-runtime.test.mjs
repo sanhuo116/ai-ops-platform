@@ -19,10 +19,12 @@ test('内置技能、独立 Python 和 DLC 回退无需原电脑目录', () => {
   assert.equal(r.status, 0, r.stderr);
 });
 
-test('四类报告通过真实执行器生成，种子导入幂等且业务库不受影响', { timeout: 120000 }, () => {
+test('五类报告通过真实执行器生成，呼入与余杭共用通用流程，种子导入幂等且业务库不受影响', { timeout: 120000 }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-report-test-'));
   try {
     fs.mkdirSync(path.join(dir, 'server'));
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.copyFileSync(path.join(root, 'src/xjReportSpec.js'), path.join(dir, 'src/xjReportSpec.js'));
     for (const f of ['calldirection.mjs', 'store.mjs', 'xjstore.mjs', 'xjrunner.mjs', 'xjrange.mjs', 'skillpaths.mjs']) {
       fs.copyFileSync(path.join(root, 'server', f), path.join(dir, 'server', f));
     }
@@ -44,8 +46,8 @@ test('四类报告通过真实执行器生成，种子导入幂等且业务库�
       for (const [templateId, input] of Object.entries(fixture)) {
         const id = 'smoke-' + templateId;
         createRequest(id, {
-          callDirection: 'outbound', tenant: '适配验证', scenario: '测试', templateId, template: templateId,
-          skill: TEMPLATE_EXEC[templateId].skill, taskName: '合成输入验证',
+          callDirection: templateId === 'yuhang-shebao' ? null : templateId === 'voice-inbound' ? 'inbound' : 'outbound', tenant: '适配验证', scenario: '测试', templateId, template: templateId,
+          skill: templateId === 'yuhang-shebao' ? 'yuhangshebao-report' : TEMPLATE_EXEC[templateId].skill, taskName: '合成输入验证',
           periodStart: '2026-10-01', periodEnd: '2026-10-31', period: '', remarks: '',
           files: JSON.stringify(input.files), metricsJson: input.metrics ? JSON.stringify(input.metrics) : null,
         });
@@ -53,7 +55,8 @@ test('四类报告通过真实执行器生成，种子导入幂等且业务库�
         const rec = getRequest(id);
         assert.equal(rec.status, 'success', templateId + ': ' + rec.error + '\\n' + rec.executor_log);
         const outputs = JSON.parse(rec.report_path);
-        assert.equal(outputs.length, templateId === 'yuhang-shebao' ? 2 : 1);
+        assert.equal(outputs.length, 1);
+        if(['voice-inbound','yuhang-shebao'].includes(templateId)){assert.equal(rec.call_direction,'inbound');assert.equal(rec.skill,'saas-xunjian-tongyong');assert.doesNotMatch(rec.executor_log,/generate_yuhangshebao_report/);}
         for (const f of outputs) assert.ok(fs.statSync(path.resolve(f)).size > 500);
         console.log(templateId + ': PASS (' + outputs.length + ' outputs)');
       }

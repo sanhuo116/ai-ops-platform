@@ -47,6 +47,7 @@ template.save(template_path)
 
 fixtures = {
     'saas-general': dict(files=uploaded(calls)),
+    'voice-inbound': dict(files=uploaded(calls)),
     'hangzhou-shebao': dict(files=uploaded(template_path, *images), metrics={
         'year': 2026, 'month': 10, 'last_day': 31,
         'reception_total': 10, 'consultation_total': 20,
@@ -67,6 +68,6 @@ fixtures = {
         'detail_rows': [{'label': '测试指标', 'value': 10, 'ratio': '100%', 'note': '合成数据'}],
         'issue_cases': [], 'good_cases': [], 'next_actions': ['检查后续测试结果。'],
     }),
-    'yuhang-shebao': dict(files=uploaded(yh_calls, knowledge)),
+    'yuhang-shebao': dict(files=uploaded(calls)),
 }
 (root / 'fixtures.json').write_text(json.dumps(fixtures, ensure_ascii=False), encoding='utf8')

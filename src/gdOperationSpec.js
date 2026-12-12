@@ -11,7 +11,7 @@ export const GD_OPERATIONS = {
   flow: { label: '规则版话术流程制作', module: '人工制作', manual: true, fields: [f('brief', '节点、分支、转接与交付要求', 'textarea')] },
   kw: { label: '规则版知识库制作', module: '批量关键词生成', fields: [f('questions', '标准问清单（每行一条；答案编写与导入由接收人审核）', 'textarea')] },
   xs: { label: '相似问版知识库制作', module: '批量相似问生成', fields: [tenant, bot, f('scene', '场景', 'select', ['wenlv','ranqi','yiyuan','shebao','fanzha','yibao','xinfang','yunyingshang','yinhang','other']), f('perKb', '每条生成数量', 'number'), f('kb', '知识库条目', 'textarea')] },
-  xj: { label: '巡检报告产出', module: '巡检报告中心', fields: [f('templateId', '模板', 'select', ['saas-general','text-project','hangzhou-shebao','yuhang-shebao']), f('periodStart', '报告开始日期', 'date'), f('periodEnd', '报告结束日期', 'date'), direction, bot, tenant, f('reportFiles', '报告材料（按选择顺序）'), f('metricsJson', '指标JSON', 'textarea'), f('remarks', '报告要求', 'textarea')] },
+  xj: { label: '巡检报告产出', module: '巡检报告中心', fields: [f('templateId', '模板', 'select', ['voice-inbound','saas-general','yuhang-shebao','text-project','hangzhou-shebao']), f('periodStart', '报告开始日期', 'date'), f('periodEnd', '报告结束日期', 'date'), direction, bot, tenant, f('reportFiles', '报告材料（按选择顺序）'), f('metricsJson', '指标JSON', 'textarea'), f('remarks', '报告要求', 'textarea')] },
   zj: { label: 'prompt质检', module: 'Agent质检', fields: [bot, tenant, f('prompt', '提示词全文（或选择知识库附件）', 'textarea'), f('kbFile', '质检依据知识库', 'file'), source, days, direction, calls, f('customRules', '自定义质检规则', 'textarea')] },
   ao: { label: 'agent优化', module: 'Agent自动优化', fields: [bot, f('mode', '是否已有通话', 'select', ['called','draft']), direction, days, f('periodStart','取数开始日期（指定周期优先）','date'), f('periodEnd','取数结束日期','date'), tenant, f('requirementBrief', '优化目标与验收标准', 'textarea'), f('materialFiles', '需求资料（可多选）')] },
   saas: { label: 'saas规则版话术优化', module: 'SaaS规则版话术优化', fields: [bot, tenant, source, days, direction, f('minDuration', '最短通话秒数（0不限制）', 'number'), calls] },
@@ -103,7 +103,8 @@ export function operationDefaults(kind, order = {}) {
   if (/未(?:外呼|呼出|呼入|产生通话)|尚未(?:外呼|呼出|呼入)/.test(text)) candidate.mode = 'draft'
   else if (/已(?:经)?(?:外呼|呼出|呼入)|已有通话/.test(text)) candidate.mode = 'called'
   if (kind === 'xj') {
-    if (order.media === '语音' && order.version === 'saas') candidate.templateId = 'saas-general'
+    if (order.media === '语音' && candidate.table === 'inbound') candidate.templateId = /余杭/.test(text) ? 'yuhang-shebao' : 'voice-inbound'
+    else if (order.media === '语音') candidate.templateId = 'saas-general'
     else if (order.media === '文本') candidate.templateId = 'text-project'
   }
   if (kind === 'ao' && !candidate.days) candidate.days = 7

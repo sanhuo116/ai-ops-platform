@@ -2,7 +2,7 @@ import {test} from 'node:test';import assert from 'node:assert/strict';import fs
 const root=path.resolve(new URL('..',import.meta.url).pathname);
 test('九类自动化真实建任务、完整材料转交、超量拆批、确定ID不重复；不执行真实业务',()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aiops-gd-adapter-'));
- try{fs.cpSync(path.join(root,'server'),path.join(dir,'server'),{recursive:true});fs.mkdirSync(path.join(dir,'src'));fs.copyFileSync(path.join(root,'src/gdOperationSpec.js'),path.join(dir,'src/gdOperationSpec.js'));fs.copyFileSync(path.join(root,'src/gdGuidance.js'),path.join(dir,'src/gdGuidance.js'));fs.symlinkSync(path.join(root,'skills'),path.join(dir,'skills'),'dir');
+ try{fs.cpSync(path.join(root,'server'),path.join(dir,'server'),{recursive:true});fs.mkdirSync(path.join(dir,'src'));fs.copyFileSync(path.join(root,'src/xjReportSpec.js'),path.join(dir,'src/xjReportSpec.js'));fs.copyFileSync(path.join(root,'src/gdOperationSpec.js'),path.join(dir,'src/gdOperationSpec.js'));fs.copyFileSync(path.join(root,'src/gdGuidance.js'),path.join(dir,'src/gdGuidance.js'));fs.symlinkSync(path.join(root,'skills'),path.join(dir,'skills'),'dir');
  const source=`
  import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
  import {createGdAdapter} from './server/gdadapter.mjs';import * as s from './server/store.mjs';import {getDemoTask} from './server/demostore.mjs';import {getAoTask} from './server/aostore.mjs';import {getZjTask} from './server/zjstore.mjs';import {getRequest} from './server/xjstore.mjs';import {getXsTask} from './server/xsstore.mjs';

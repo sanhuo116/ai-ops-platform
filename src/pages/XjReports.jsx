@@ -1,3 +1,4 @@
+import { isVoiceReport } from '../xjReportSpec.js'
 import { apiFetch, appPath } from '../platform.js'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -162,7 +163,7 @@ export default function XjReports() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-muted-foreground">{r.scenario || '—'}{r.template_id==='saas-general'&&<div className="text-xs mt-1">{r.call_direction==='inbound'?'呼入':r.call_direction==='outbound'?'外呼／呼出':'历史任务：通话方向待确认'}{r.bot_id?` · Bot ${r.bot_id}`:''}</div>}</td>
+                    <td className="px-4 py-3 text-muted-foreground">{r.scenario || '—'}{isVoiceReport(r.template_id)&&<div className="text-xs mt-1">{(r.call_direction==='inbound'||['voice-inbound','yuhang-shebao'].includes(r.template_id))?'呼入':r.call_direction==='outbound'?'外呼／呼出':'历史任务：通话方向待确认'}{r.bot_id?` · Bot ${r.bot_id}`:''}</div>}</td>
                     <td className="px-4 py-3">
                       <div className="font-medium">{r.template}</div>
                       <div className="text-xs text-muted-foreground">{r.skill}</div>

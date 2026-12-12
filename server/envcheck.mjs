@@ -17,9 +17,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const REQUIRED_SKILLS = [
   { name: 'qushu-xunjian', role: '巡检取数（腾讯云 DLC 呼入／外呼明细导出）', need: ['scripts/fetch_outbound.py', 'scripts/tencent_query.py'] },
-  { name: 'saas-xunjian-tongyong', role: 'SaaS 通用巡检报告', need: ['scripts/generate_report.py'] },
+  { name: 'saas-xunjian-tongyong', role: '语音呼入／外呼通用巡检报告（含余杭社保）', need: ['scripts/generate_report.py'] },
   { name: 'hangzhoushebao-report', role: '杭州社保数据分析报告', need: ['scripts/generate_hangzhoushebao_report.py'] },
-  { name: 'yuhangshebao-report', role: '余杭社保呼入巡检报告', need: ['scripts/generate_yuhangshebao_report.py'] },
   { name: 'chatbot-xjbg', role: '文本项目巡检报告', need: ['scripts/generate_text_project_report.py'] },
   { name: 'leitu-branch-question', role: '垒土分支/问题库/发布', need: ['scripts/branch.mjs', 'scripts/question.mjs'] },
   { name: 'zhengze-shengcheng', role: '正则自动生成引擎', need: ['scripts/gen-engine.mjs'] },

@@ -1,3 +1,4 @@
+import { reportDirection } from '../src/xjReportSpec.js';
 // 调用现有存储与执行器。任务ID确定化：断电后同一确认版本不会重复创建业务任务。
 import {requireCallDirection} from './calldirection.mjs';
 import fs from 'node:fs';import path from 'node:path';
@@ -65,10 +66,10 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
    for(let off=0;off<kb.length;off+=size){const items=kb.slice(off,off+size),tid=`${id}_${off/size}`;const d=path.join(data,'xs-tasks',tid);fs.mkdirSync(d,{recursive:true});fs.writeFileSync(path.join(d,'kb.json'),JSON.stringify(items));create('xs',tid,()=>xs.createXsTask(tid,{name:`工单${order.id}`,tenantId:p.tenantId,botId:p.botId,scene:p.scene,sceneLabel:scene.label,perKb,kbCount:items.length,needTotal:items.length*perKb,params:{kb:items,source:`gd:${order.id}`}}));}
   }
   if(kind==='xj'){
-   if(p.templateId==='saas-general')requireCallDirection(p.table);
+   const direction=reportDirection(p.templateId,p.table);
    const def=templates[p.templateId];if(!def?.ready)throw Error('报告模板执行器不可用');
    const files=fileIndexes(p.reportFiles,order.attachments).map(i=>order.attachments[i]).map(a=>({name:a.name,size:a.size,abs:a.path}));
-   create('xj',id,()=>xj.createRequest(id,{tenant:targetTenant(p,order),scenario:order.media||'',templateId:p.templateId,template:def.name||p.templateId,skill:def.skill,taskName:`工单${order.id}`,periodStart:p.periodStart,periodEnd:p.periodEnd,period:'',remarks:p.remarks||order.requirements||'',files:JSON.stringify(files),tenantId:targetTenant(p,order),callDirection:p.table||null,botId:p.botId||null,metricsJson:p.metricsJson||null}));
+   create('xj',id,()=>xj.createRequest(id,{tenant:targetTenant(p,order),scenario:order.media||'',templateId:p.templateId,template:def.name||p.templateId,skill:def.skill,taskName:`工单${order.id}`,periodStart:p.periodStart,periodEnd:p.periodEnd,period:'',remarks:p.remarks||order.requirements||'',files:JSON.stringify(files),tenantId:targetTenant(p,order),callDirection:direction,botId:p.botId||null,metricsJson:p.metricsJson||null}));
   }
   if(kind==='zj'){
    let kbPath='';

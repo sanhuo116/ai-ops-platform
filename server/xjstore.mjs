@@ -58,7 +58,7 @@ export function createRequest(id, data) {
 
 export function updateRequest(id, fields) {
   const allowed = ['status', 'stage', 'error', 'report_path', 'report_name', 'executor_log', 'period',
-    'fetch_path', 'fetch_rows', 'fetch_log', 'call_direction'];
+    'fetch_path', 'fetch_rows', 'fetch_log', 'call_direction', 'skill'];
   const keys = Object.keys(fields).filter(k => allowed.includes(k));
   if (!keys.length) return;
   db.prepare(`UPDATE xj_requests SET ${keys.map(k => `${k} = @${k}`).join(', ')}, updated_at = @t WHERE id = @id`)

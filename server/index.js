@@ -1,3 +1,4 @@
+import { isVoiceReport, reportDirection } from '../src/xjReportSpec.js';
 import { createFeedbackService, registerFeedbackRoutes } from './feedback.mjs';
 import { parseMultipartAll } from './multipart.mjs';
 import { requireCallDirection,storedCallDirection } from './calldirection.mjs';
@@ -517,7 +518,7 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
   const periodYm = String(payload.periodYm || '').trim();
   const templateId = String(payload.templateId || '').trim();
   const def = TEMPLATE_EXEC[templateId];
-  if(templateId==='saas-general')try{requireCallDirection(payload.table);}catch(e){return bad(e.message);}
+  let direction;try{direction=reportDirection(templateId,payload.table);}catch(e){return bad(e.message);}
   if(payload.botId&&!/^\d+$/.test(String(payload.botId)))return bad('botID须为数字');
   if (!tenant) return bad('租户名称必填');
   if (!def) return bad(`未知模板 ${templateId}`);
@@ -533,11 +534,12 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
   const exts = parsed.files.map(f => path.extname(f.name).toLowerCase());
   const nImg = exts.filter(e => ['.png', '.jpg', '.jpeg'].includes(e)).length;
   const nDocx = exts.filter(e => e === '.docx').length;
-  const nSheet = exts.filter(e => ['.xlsx', '.xls', '.csv'].includes(e)).length;
   const nJson = exts.filter(e => e === '.json').length;
 
   // 按模板输入契约校验（缺什么直接说清楚，不进入执行再失败）
-  if (templateId === 'saas-general') {
+  if (isVoiceReport(templateId)) {
+    const calls = parsed.files.filter(f => /\.(xlsx?|csv)$/i.test(f.name));
+    if (parsed.files.length && calls.length !== 1) return bad('请上传一份通话记录Excel或CSV，不需要知识库命中表');
     if (!parsed.files.length) {
       if (!/^\d+$/.test(tenantId)) return bad('请填写租户号（数字，如 97714）以便自动取数，或上传通话记录文件');
     }
@@ -547,8 +549,6 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
     if (nImg !== 7) return bad(`杭州社保模板需要恰好 7 张图表截图（按图表顺序），当前 ${nImg} 张`);
   } else if (templateId === 'text-project') {
     if (!metricsJson && !nJson) return bad('文本项目模板需要在表单中填写巡检指标，或上传指标 JSON 文件');
-  } else if (templateId === 'yuhang-shebao') {
-    if (nSheet < 2) return bad('余杭社保模板需要同时上传两份 Excel：通话记录 + 知识库命中');
   }
 
   const id = `x${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -568,7 +568,7 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
 
   createRequest(id, {
     tenant,
-    scenario: payload.scenario || '',
+    scenario: isVoiceReport(templateId) ? (direction==='inbound'?'呼入巡检':'外呼巡检') : payload.scenario || '文本巡检',
     templateId,
     template: payload.template || def.name || templateId,
     skill: def.skill,
@@ -579,7 +579,7 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
     remarks: String(payload.remarks || ''),
     files: JSON.stringify(fileRecords),
     tenantId: tenantId || null,
-    callDirection: templateId==='saas-general'?payload.table:null,
+    callDirection: direction,
     botId: payload.botId||null,
     periodYm: periodYm || null,
     metricsJson: metricsJson || null,
@@ -600,7 +600,9 @@ route('GET', /^\/api\/xj\/requests\/([\w-]+)$/, m => {
 route('POST', /^\/api\/xj\/requests\/([\w-]+)\/retry$/, (m,body) => {
   const record=getRequest(m[1]);if (!record) return notFound('巡检请求不存在');
   if(record.status==='processing')return bad('任务执行中，请等待当前任务结束');
-  if(record.template_id==='saas-general'){
+  if(isVoiceReport(record.template_id)){
+    if(record.template_id==='yuhang-shebao'&&!record.call_direction)updateRequest(record.id,{call_direction:'inbound'});
+    try{reportDirection(record.template_id,body.table||getRequest(record.id).call_direction);}catch(e){return bad(e.message);}
     if(body.table&&body.table!==record.call_direction){
       if(record.id.startsWith('gj'))return bad('工单关联任务请由提交人在工单中点击“调整方案与材料，重新确认”，确认通话方向后下发');
       if(record.status!=='failed')return bad('成功任务请另建新的巡检任务');
