@@ -5,14 +5,13 @@ import {spawn} from 'node:child_process';
 import {pythonBin,skillFile} from './skillpaths.mjs';
 import {requireCallDirection,callDirectionLabel} from './calldirection.mjs';
 import {readFetchCache} from './xjrunner.mjs';
-import {reportRange} from './xjrange.mjs';
+import {callDateRange} from './xjrange.mjs';
 import {parseCallFile} from './callfile.mjs';
 
 export async function fetchCallEvidence(task,dir,{log=()=>{}}={}) {
-  const direction=requireCallDirection(task.params?.table),days=Number(task.params?.days??7);
-  if(!/^\d+$/.test(task.tenant_id)||!/^\d+$/.test(task.bot_id)||!Number.isInteger(days)||days<1||days>366)throw Error('历史通话取数需要有效租户ID、BotID与1—366天的周期');
-  const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
-  const range=task.params?.periodStart||task.params?.periodEnd?reportRange(task.params.periodStart,task.params.periodEnd):{start:new Date(Date.parse(today+'T00:00:00Z')-(days-1)*86400000).toISOString().slice(0,10),end:today};
+  const direction=requireCallDirection(task.params?.table);
+  if(!/^\d+$/.test(task.tenant_id)||!/^\d+$/.test(task.bot_id))throw Error('历史通话取数需要有效租户ID与BotID');
+  const range=callDateRange(task.params,7);
   const {start,end}=range;
   const startDt=start.replaceAll('-',''),endDt=end.replaceAll('-','');
   const out=path.join(dir,`calls-${direction}-${task.tenant_id}-${task.bot_id}-${startDt}-${endDt}`);fs.mkdirSync(out,{recursive:true});

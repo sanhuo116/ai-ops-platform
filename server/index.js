@@ -2,7 +2,7 @@ import { isVoiceReport, reportDirection } from '../src/xjReportSpec.js';
 import { createFeedbackService, registerFeedbackRoutes } from './feedback.mjs';
 import { parseMultipartAll } from './multipart.mjs';
 import { requireCallDirection,storedCallDirection } from './calldirection.mjs';
-import { reportRange } from './xjrange.mjs';
+import { reportRange, callDateRange } from './xjrange.mjs';
 // server/index.js —— 平台 HTTP 服务：API + 静态资源 + 任务队列
 import http from 'node:http';
 import { authorize, BASE } from './auth.mjs';
@@ -68,8 +68,10 @@ route('POST', /^\/api\/tasks$/, (m, body) => {
   const id = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const callSource = body.callSource === 'upload' ? 'upload' : 'fetch';
   if(callSource==='fetch')try{requireCallDirection(body.table);}catch(e){return bad(e.message);}
+  if(callSource==='fetch')try{callDateRange(body,30,true);}catch(e){return bad(e.message);}
   const params = {
     days: Number(body.days) || 30,
+    periodStart:body.periodStart||'', periodEnd:body.periodEnd||'',
     useSeed: !!body.useSeed,
     callSource,
     table: body.table === 'inbound' ? 'inbound' : 'outbound',
@@ -156,6 +158,7 @@ route('POST', /^\/api\/tasks\/with-upload$/, (m, body) => {
   const id = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const params = {
     days: Number(body.days) || 30,
+    periodStart:body.periodStart||'', periodEnd:body.periodEnd||'',
     useSeed: !!body.useSeed,
     callSource: 'upload',
     table: body.table === 'inbound' ? 'inbound' : 'outbound',
@@ -966,6 +969,7 @@ route('POST', /^\/api\/zj\/tasks$/, async (m, body, _q, req) => {
   const botId = String(body.botId || '').trim();
   if (!/^\d+$/.test(botId)) return bad('botId 必须是数字');
   if(!body.uploadId)try{requireCallDirection(body.table);}catch(e){return bad(e.message);}
+  if(!body.uploadId)try{callDateRange(body,7,true);}catch(e){return bad(e.message);}
   // 大模型 Agent 边界门禁：规则版 bot 拦截并引导（质检仅针对大模型 Agent）
   const guard = await checkLlmBot(botId);
   if (!guard.ok) return bad(guard.message);
@@ -976,6 +980,7 @@ route('POST', /^\/api\/zj\/tasks$/, async (m, body, _q, req) => {
     kbBase64: body.knowledgeBase ? String(body.knowledgeBase) : '',
     customRules: Array.isArray(body.customRules) ? body.customRules.slice(0, 10) : [],
     days: Number(body.days) || 7,
+    periodStart:body.periodStart||'', periodEnd:body.periodEnd||'',
     table: body.table === 'inbound' ? 'inbound' : 'outbound',
     callSource: body.uploadId ? 'upload' : 'fetch',
   };
@@ -1466,8 +1471,7 @@ print(json.dumps(out, ensure_ascii=False))
 route('POST', /^\/api\/ao\/tasks$/, async (m, body) => {
   const botId = String(body.botId || '').trim();
   if (!/^\d+$/.test(botId)) return bad('botId 必须是数字');
-  if(body.mode==='called'&&(body.periodStart||body.periodEnd))try{reportRange(body.periodStart,body.periodEnd);}catch(e){return bad(e.message);}
-  if(body.mode==='called'&&(!Number.isInteger(Number(body.days??7))||+body.days<1||+body.days>366))return bad('取数天数须为1至366');
+  if(body.mode==='called')try{callDateRange(body,7);}catch(e){return bad(e.message);}
   if(body.mode==='called')try{requireCallDirection(body.table);}catch(e){return bad(e.message);}
   // 大模型 Agent 边界门禁：规则版 bot 拦截并引导
   const guard = await checkLlmBot(botId);

@@ -10,7 +10,7 @@ test('Python真实分片器覆盖10组日期/分片/对账/空数据回归，无
 test('HTTP提交任意周期→真实取数脚本（模拟DLC）→真实Word；缓存校验、旧月份兼容、无数据均正确', {timeout:45000},async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aiops-xj-range-'));let child;
  try{
-  fs.cpSync(path.join(root,'server'),path.join(dir,'server'),{recursive:true});fs.mkdirSync(path.join(dir,'src'));fs.copyFileSync(path.join(root,'src/xjReportSpec.js'),path.join(dir,'src/xjReportSpec.js'));fs.copyFileSync(path.join(root,'src/gdOperationSpec.js'),path.join(dir,'src/gdOperationSpec.js'));fs.copyFileSync(path.join(root,'src/gdGuidance.js'),path.join(dir,'src/gdGuidance.js'));fs.copyFileSync(path.join(root,'src/gdOrderInput.js'),path.join(dir,'src/gdOrderInput.js'));
+  fs.cpSync(path.join(root,'server'),path.join(dir,'server'),{recursive:true});fs.mkdirSync(path.join(dir,'src'));fs.copyFileSync(path.join(root,'src/dateRange.js'),path.join(dir,'src/dateRange.js'));fs.copyFileSync(path.join(root,'src/xjReportSpec.js'),path.join(dir,'src/xjReportSpec.js'));fs.copyFileSync(path.join(root,'src/gdOperationSpec.js'),path.join(dir,'src/gdOperationSpec.js'));fs.copyFileSync(path.join(root,'src/gdGuidance.js'),path.join(dir,'src/gdGuidance.js'));fs.copyFileSync(path.join(root,'src/gdOrderInput.js'),path.join(dir,'src/gdOrderInput.js'));
   for(const name of ['skills','seed'])fs.symlinkSync(path.join(root,name),path.join(dir,name),'dir');
   const stub=path.join(dir,'fetch-fixture.py');fs.writeFileSync(stub,`
 import importlib.util,json,re,sys,pathlib
@@ -39,6 +39,8 @@ f.main()
   const wait=async id=>{for(let i=0;i<150;i++){const r=await(await fetch(origin+'/api/xj/requests/'+id)).json();if(r.status!=='processing')return r;await new Promise(r=>setTimeout(r,50));}throw Error('任务超时'+logs);};
   for(const endpoint of ['/api/tasks','/api/zj/tasks','/api/ao/tasks']){const res=await fetch(origin+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({botId:'123',mode:'called',table:'unknown'})});assert.equal(res.status,400);assert.match((await res.json()).error,/通话方向/);}
   assert.equal((await submit({periodStart:'2026-02-30',periodEnd:'2026-03-01'})).status,400);
+  for(const endpoint of ['/api/tasks','/api/zj/tasks','/api/ao/tasks'])for(const dates of [{periodStart:'2026-02-30',periodEnd:'2026-03-01'},{periodStart:'2026-12-03',periodEnd:'2026-12-01'},{periodStart:'2026-12-01'}]){const res=await fetch(origin+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({botId:'123',mode:'called',table:'inbound',...dates})});assert.equal(res.status,400);assert.match((await res.json()).error,/日期/);}
+
   let first;
   for(const [start,end] of [['2026-12-06','2026-12-09'],['2026-11-29','2026-12-02'],['2026-12-31','2027-01-01']]){
    const response=await submit({periodStart:start,periodEnd:end,periodYm:'202601'});assert.equal(response.status,201);const id=(await response.json()).id;const record=await wait(id);assert.equal(record.status,'success',record.error+'\n'+logs);assert.equal(record.fetch_rows,2);assert.ok(record.fetch_path.includes(start.replaceAll('-','')+'-'+end.replaceAll('-','')));assert.ok(record.fetch_log.includes(start+'至'+end));

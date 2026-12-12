@@ -1,8 +1,9 @@
+import { readPeriod, validateDateRange, recentDateRange } from './dateRange.js'
 // 工单与自动化共用的参数目录，必填规则由服务端再次校验。
 const f = (key, label, type = 'text', options) => ({ key, label, type, options })
 const bot = f('botId', '目标botID')
 const tenant = f('tenantId', '数据租户ID')
-const days = f('days', '取数天数', 'number')
+const periodFields = [f('periodStart', '取数开始日期', 'date'), f('periodEnd', '取数结束日期', 'date')]
 const source = f('callSource', '通话来源', 'select', ['fetch', 'upload'])
 const calls = f('callFile', '通话记录', 'file')
 const direction = f('table', '通话方向', 'select', ['outbound', 'inbound'])
@@ -12,9 +13,9 @@ export const GD_OPERATIONS = {
   kw: { label: '规则版知识库制作', module: '批量关键词生成', fields: [f('questions', '标准问清单（每行一条；答案编写与导入由接收人审核）', 'textarea')] },
   xs: { label: '相似问版知识库制作', module: '批量相似问生成', fields: [tenant, bot, f('scene', '场景', 'select', ['wenlv','ranqi','yiyuan','shebao','fanzha','yibao','xinfang','yunyingshang','yinhang','other']), f('perKb', '每条生成数量', 'number'), f('kb', '知识库条目', 'textarea')] },
   xj: { label: '巡检报告产出', module: '巡检报告中心', fields: [f('templateId', '模板', 'select', ['voice-inbound','saas-general','yuhang-shebao','text-project','hangzhou-shebao']), f('periodStart', '报告开始日期', 'date'), f('periodEnd', '报告结束日期', 'date'), direction, bot, tenant, f('reportFiles', '报告材料（按选择顺序）'), f('metricsJson', '指标JSON', 'textarea'), f('remarks', '报告要求', 'textarea')] },
-  zj: { label: 'prompt质检', module: 'Agent质检', fields: [bot, tenant, f('prompt', '提示词全文（或选择知识库附件）', 'textarea'), f('kbFile', '质检依据知识库', 'file'), source, days, direction, calls, f('customRules', '自定义质检规则', 'textarea')] },
-  ao: { label: 'agent优化', module: 'Agent自动优化', fields: [bot, f('mode', '是否已有通话', 'select', ['called','draft']), direction, days, f('periodStart','取数开始日期（指定周期优先）','date'), f('periodEnd','取数结束日期','date'), tenant, f('requirementBrief', '优化目标与验收标准', 'textarea'), f('materialFiles', '需求资料（可多选）')] },
-  saas: { label: 'saas规则版话术优化', module: 'SaaS规则版话术优化', fields: [bot, tenant, source, days, direction, f('minDuration', '最短通话秒数（0不限制）', 'number'), calls] },
+  zj: { label: 'prompt质检', module: 'Agent质检', fields: [bot, tenant, f('prompt', '提示词全文（或选择知识库附件）', 'textarea'), f('kbFile', '质检依据知识库', 'file'), source, ...periodFields, direction, calls, f('customRules', '自定义质检规则', 'textarea')] },
+  ao: { label: 'agent优化', module: 'Agent自动优化', fields: [bot, f('mode', '是否已有通话', 'select', ['called','draft']), direction, ...periodFields, tenant, f('requirementBrief', '优化目标与验收标准', 'textarea'), f('materialFiles', '需求资料（可多选）')] },
+  saas: { label: 'saas规则版话术优化', module: 'SaaS规则版话术优化', fields: [bot, tenant, source, ...periodFields, direction, f('minDuration', '最短通话秒数（0不限制）', 'number'), calls] },
   private: { label: '私有化规则版话术优化', module: '私有化规则版话术优化', fields: [bot, calls, f('bundleFile', '话术包ZIP（与botID二选一）', 'file')] },
   lt: { label: '垒土创建', module: '垒土创建', fields: [f('kind', '类型', 'select', ['branch','question']), f('name', '分支或知识库名称'), f('sceneId', '目标场景ID', 'number'), f('question', '用户问句'), f('regex', '正则'), f('remark', '说明', 'textarea')] },
 }
@@ -79,13 +80,8 @@ export function normalizeAttachmentParams(params, order = {}) {
   return next
 }
 export function orderPeriodDates(period) {
-  const parts = String(period || '').match(/\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?/g) || []
-  const dates = parts.map(part => {
-    const [year, month, day] = part.match(/\d+/g).map(Number)
-    const date = new Date(Date.UTC(year, month - 1, day))
-    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date.toISOString().slice(0, 10) : ''
-  })
-  return dates.length === 2 && dates.every(Boolean) && dates[0] <= dates[1] ? dates : []
+  const { start, end } = readPeriod(period)
+  try { validateDateRange(start, end); return [start, end] } catch { return [] }
 }
 export function operationDefaults(kind, order = {}) {
   const spec = GD_OPERATIONS[kind]
@@ -108,6 +104,7 @@ export function operationDefaults(kind, order = {}) {
     else if (order.media === '文本') candidate.templateId = 'text-project'
   }
   if (kind === 'ao' && !candidate.days) candidate.days = 7
+  if (!periodStart && !periodEnd && candidate.days) { const range=recentDateRange(candidate.days);candidate.periodStart=range.start;candidate.periodEnd=range.end }
   if (kind === 'prompt') candidate.templateBotId = '6411520'
   if (kind === 'xs') candidate.perKb = 5
   const attachments = Array.isArray(order.attachments) ? order.attachments : []
@@ -116,7 +113,7 @@ export function operationDefaults(kind, order = {}) {
   candidate.kbFile = uniqueFile(/(?:知识库|knowledge|kb).*\.(?:csv|xlsx?)$/i)
   candidate.bundleFile = uniqueFile(/(?:话术|bundle).*\.zip$/i)
   if (!empty(candidate.callFile)) candidate.callSource = 'upload'
-  else if (candidate.days) candidate.callSource = 'fetch'
+  else if (candidate.periodStart || candidate.days) candidate.callSource = 'fetch'
   if (['prompt','ao'].includes(kind)) {
     const files = attachments.flatMap((a,i) => /\.(?:txt|md|json|csv|xlsx?|docx|pdf|xmind)$/i.test(a.name || '') ? [i] : [])
     if (files.length) candidate.materialFiles = files.join(',')
@@ -127,12 +124,17 @@ export function operationDefaults(kind, order = {}) {
 export function inheritOperation(op, order, previousOrder) {
   const params = normalizeAttachmentParams(op.params || {}, order), defaults = operationDefaults(op.kind, order)
   const previous = previousOrder ? operationDefaults(op.kind, previousOrder) : {}
+  if (['saas','zj','ao'].includes(op.kind) && params.callSource!=='upload' && !(op.kind==='ao'&&params.mode==='draft') && !orderPeriodDates(order.period).length && !params.periodStart && !params.periodEnd && Number.isInteger(+params.days) && +params.days>=1 && +params.days<=366) {
+    const range=recentDateRange(+params.days+(op.kind==='ao'?0:1));params.periodStart=range.start;params.periodEnd=range.end
+  }
   for (const key of new Set([...Object.keys(defaults), ...Object.keys(previous)])) {
+    if (['periodStart','periodEnd'].includes(key) && (params.callSource==='upload' || op.kind==='ao'&&params.mode==='draft')) continue
     if (!empty(previous[key]) && String(params[key]) === String(previous[key])) {
       if (empty(defaults[key])) delete params[key]
       else params[key] = defaults[key]
     } else if (empty(params[key]) && !empty(defaults[key])) params[key] = defaults[key]
   }
+
   return { ...op, params }
 }
 export function inheritPlan(plan, order, previousOrder) {

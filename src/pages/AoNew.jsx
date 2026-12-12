@@ -1,3 +1,5 @@
+import DateRangePicker from '../components/DateRangePicker.jsx'
+import { recentDateRange, validateDateRange } from '../dateRange.js'
 import { apiFetch } from '../platform.js'
 // AoNew.jsx —— Agent自动优化 · 任务提交
 // 第一步选择：是否外呼/呼入过 → 已外呼(botId+租户ID) / 未外呼(botId+知识库/需求文档多份上传)
@@ -12,7 +14,7 @@ export default function AoNew() {
   const [botId, setBotId] = useState('')
   const [tenantId, setTenantId] = useState('')
   const [table, setTable] = useState('')
-  const [days,setDays]=useState(7)
+  const [range,setRange]=useState(()=>recentDateRange(7))
   const [files, setFiles] = useState([])   // {stored,name,brief}
   const [uploading, setUploading] = useState(false)
   const [requirementBrief, setRequirementBrief] = useState('')
@@ -42,6 +44,7 @@ export default function AoNew() {
     if (!/^\d+$/.test(botId.trim())) return setErr('botId 必须是数字')
     if(mode==='called'&&!table)return setErr('请选择通话方向：呼入或外呼')
     if (mode === 'called' && !tenantId.trim()) return setErr('已有通话模式需要租户 ID')
+    if(mode==='called')try{validateDateRange(range.start,range.end)}catch(e){return setErr(e.message)}
     // 未外呼模式：文档可选（无文档时由需求描述/bot 线上配置驱动台账与测试集）
     setSubmitting(true)
     setErr('')
@@ -53,7 +56,7 @@ export default function AoNew() {
       if (pd && pd.error) { setErr(pd.error); setSubmitting(false); return }
       const r = await apiFetch('/api/ao/tasks', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, mode, botId, tenantId, table, days, files, requirementBrief }),
+        body: JSON.stringify({ name, mode, botId, tenantId, table, periodStart:mode==='called'?range.start:'', periodEnd:mode==='called'?range.end:'', files, requirementBrief }),
       })
       const d = await r.json()
       if (d.error) throw new Error(d.error)
@@ -111,7 +114,7 @@ export default function AoNew() {
             </div>
 
             {mode === 'called' && <label className="block text-sm">通话方向 <span className="text-red-500">*</span><select className="input w-full mt-1" value={table} onChange={e=>setTable(e.target.value)}><option value="">请选择</option><option value="inbound">呼入：用户打进来</option><option value="outbound">外呼／呼出：机器人主动拨打</option></select><span className="text-xs text-slate-500">按所选方向读取历史通话证据；已有上游质检证据时直接复用。</span></label>}
-            {mode==='called'&&<label className="block text-sm">取数天数（含今天）<input type="number" min="1" max="366" value={days} onChange={e=>setDays(e.target.value)} className="input w-full mt-1" /></label>}
+            {mode==='called'&&<DateRangePicker label="取数周期" {...range} onChange={setRange} required />}
             {mode === 'draft' && (
               <div className="space-y-3">
                 <div>

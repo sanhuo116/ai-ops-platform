@@ -8,7 +8,7 @@ test('截图工单新增报告操作自动带入租户、实际日期、适配�
  const gaps=validatePlan(order,{operations:[op]});assert.ok(!gaps.some(g=>/缺少租户|缺少开始|缺少结束|缺少报告模板/.test(g)));assert.deepEqual(gaps,['巡检报告产出：缺少呼入或外呼']);
 });
 test('自动分析与手工添加使用同一映射；不覆盖自填参数、0、附件0及上游bot引用',()=>{
- const plan=normalizePlan({operations:[{id:'a',kind:'saas',selected:true,params:{}}]},order);const p=plan.operations[0].params;assert.equal(p.botId,'6090720');assert.equal(p.tenantId,'279220');assert.equal(p.days,3);assert.equal(p.callSource,'fetch');assert.equal(p.table,undefined);
+ const plan=normalizePlan({operations:[{id:'a',kind:'saas',selected:true,params:{}}]},order);const p=plan.operations[0].params;assert.equal(p.botId,'6090720');assert.equal(p.tenantId,'279220');assert.equal(p.days,undefined);assert.equal(p.periodStart,'2026-12-06');assert.equal(p.periodEnd,'2026-12-09');assert.equal(p.callSource,'fetch');assert.equal(p.table,undefined);
  const manual={kind:'zj',params:{botId:'@demo.botId',tenantId:'123',days:8,callFile:0,callSource:'upload',customRules:'[]'}};
  const fixed=inheritOperation(manual,order);assert.deepEqual(fixed.params,manual.params);
  assert.equal(inheritOperation({kind:'saas',params:{minDuration:0}},order).params.minDuration,0);

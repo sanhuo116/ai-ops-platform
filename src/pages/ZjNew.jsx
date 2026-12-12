@@ -1,3 +1,5 @@
+import DateRangePicker from '../components/DateRangePicker.jsx'
+import { recentDateRange, validateDateRange } from '../dateRange.js'
 import { apiFetch } from '../platform.js'
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -12,6 +14,7 @@ export default function ZjNew() {
   const [botId, setBotId] = useState('')
   const [botName, setBotName] = useState('')
   const [table, setTable] = useState('')
+  const [range,setRange]=useState(()=>recentDateRange(7))
   const [prompt, setPrompt] = useState('')
   const [kbName, setKbName] = useState('')
   const [kbB64, setKbB64] = useState('')
@@ -48,6 +51,7 @@ export default function ZjNew() {
   const submit = async () => {
     if (!/^\d+$/.test(botId.trim())) { setErr('botId 必须是数字'); return }
     if(!table){setErr('请选择通话方向：呼入或外呼');return}
+    try{validateDateRange(range.start,range.end)}catch(e){setErr(e.message);return}
     if (!prompt.trim() && !kbB64) { setErr('提示词与知识库至少提供一项（质检依据）'); return }
     for (const r of customRules) {
       if (r.name || r.pattern) {
@@ -63,7 +67,7 @@ export default function ZjNew() {
       if (pd && (pd.type === 'rule' || pd.type === 'deleted')) { setErr(pd.message || '该 bot 不支持质检'); setBusy(false); return }
       if (pd && pd.error) { setErr(pd.error); setBusy(false); return }
       const body = {
-        table, botId: botId.trim(), botName: botName.trim(), prompt: prompt,
+        table, periodStart:range.start, periodEnd:range.end, botId: botId.trim(), botName: botName.trim(), prompt: prompt,
         knowledgeBase: kbB64 || undefined, customRules: customRules.filter(r => r.name && r.pattern),
       }
       const r = await apiFetch('/api/zj/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -101,7 +105,7 @@ export default function ZjNew() {
               </label>
             </div>
             <label className="block text-sm">通话方向 <span className="text-destructive">*</span><select className="input w-full mt-1" value={table} onChange={e=>setTable(e.target.value)}><option value="">请选择</option><option value="inbound">呼入：用户打进来</option><option value="outbound">外呼／呼出：机器人主动拨打</option></select></label>
-            <p className="text-xs text-muted-foreground">通话范围：该Bot近7天、所选方向的通话；两种方向使用不同数据表，不混合取数。</p>
+            <DateRangePicker label="质检周期" {...range} onChange={setRange} required />
           </div>
 
           {/* 质检依据 */}

@@ -1,3 +1,5 @@
+import DateRangePicker from '../components/DateRangePicker.jsx'
+import { recentDateRange, validateDateRange } from '../dateRange.js'
 import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -155,7 +157,7 @@ function NewTask({ onDone }) {
   const [botId, setBotId] = useState('')
   const [companyId, setCompanyId] = useState('')
   const [botTenant, setBotTenant] = useState('')
-  const [days, setDays] = useState(30)
+  const [range,setRange]=useState(()=>recentDateRange(30))
   const [table, setTable] = useState('')
   const [useSeed, setUseSeed] = useState(false)
   const [minDuration, setMinDuration] = useState(90)
@@ -167,9 +169,10 @@ function NewTask({ onDone }) {
     setErr('')
     if (!/^\d+$/.test(botId)) { setErr('botId 必须是数字（如 420469）'); return }
     if(!table){setErr('请选择通话方向：呼入或外呼');return}
+    try{validateDateRange(range.start,range.end)}catch(e){setErr(e.message);return}
     setBusy(true)
     try {
-      const payload = { botId, companyId, botTenant, days, table, useSeed, minDuration: table === 'outbound' ? minDuration : 0 }
+      const payload = { botId, companyId, botTenant, periodStart:range.start, periodEnd:range.end, table, useSeed, minDuration: table === 'outbound' ? minDuration : 0 }
       const r = await apiFetch('/api/tasks', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -207,14 +210,7 @@ function NewTask({ onDone }) {
             <option value="inbound">呼入：用户打进来</option>
           </select>
         </label>
-        <div className="md:col-span-2 text-xs text-muted-foreground rounded-lg bg-secondary/50 px-3 py-2">
-          通话记录来源：平台取数（DLC 近 N 天，需数据租户号）。
-        </div>
-        <label className="block">
-          <span className="text-sm font-medium">回看天数</span>
-          <input type="number" value={days} min={1} max={90} onChange={e => setDays(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm" />
-        </label>
+        <DateRangePicker label="取数周期" {...range} onChange={setRange} required className="md:col-span-2" />
         {table === 'outbound' && (
           <label className="block">
             <span className="text-sm font-medium">最短通话时长（秒，滤短通）</span>

@@ -1,3 +1,4 @@
+import { normalizePeriod } from '../src/dateRange.js';
 import fs from 'node:fs';import path from 'node:path';import {randomUUID} from 'node:crypto';
 import {validateGdSelectors,requiresGdDirection} from '../src/gdOrderInput.js';
 import {GD_OPERATIONS} from './gdplan.mjs';
@@ -33,6 +34,7 @@ export function registerGdWorkflowRoutes(route,workflow,{ok,parseMultipartAll,cr
   }
   if(!req.user?.id)throw Error('登录身份不完整，请重新登录');
   validateGdSelectors(fields);
+  if(fields.period)fields.period=normalizePeriod(fields.period);
   const inherited=repeatAttachments(fields,getOrder,uploadDir);
   if(!String(fields.requirements||'').trim()&&!files.length&&!inherited.files.length)throw Error('请描述需求或提供需求材料');
   if(files.length+inherited.files.length>20||files.some(f=>f.content.length>200*1024*1024))throw Error('最多20个附件，单文件不超过200MB');

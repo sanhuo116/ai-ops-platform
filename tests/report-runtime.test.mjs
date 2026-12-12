@@ -24,6 +24,7 @@ test('五类报告通过真实执行器生成，呼入与余杭共用通用流�
   try {
     fs.mkdirSync(path.join(dir, 'server'));
     fs.mkdirSync(path.join(dir, 'src'));
+    fs.copyFileSync(path.join(root, 'src/dateRange.js'), path.join(dir, 'src/dateRange.js'));
     fs.copyFileSync(path.join(root, 'src/xjReportSpec.js'), path.join(dir, 'src/xjReportSpec.js'));
     for (const f of ['calldirection.mjs', 'store.mjs', 'xjstore.mjs', 'xjrunner.mjs', 'xjrange.mjs', 'skillpaths.mjs']) {
       fs.copyFileSync(path.join(root, 'server', f), path.join(dir, 'server', f));

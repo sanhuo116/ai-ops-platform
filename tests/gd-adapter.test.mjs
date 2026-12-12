@@ -2,7 +2,7 @@ import {test} from 'node:test';import assert from 'node:assert/strict';import fs
 const root=path.resolve(new URL('..',import.meta.url).pathname);
 test('九类自动化真实建任务、完整材料转交、超量拆批、确定ID不重复；不执行真实业务',()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aiops-gd-adapter-'));
- try{fs.cpSync(path.join(root,'server'),path.join(dir,'server'),{recursive:true});fs.mkdirSync(path.join(dir,'src'));fs.copyFileSync(path.join(root,'src/xjReportSpec.js'),path.join(dir,'src/xjReportSpec.js'));fs.copyFileSync(path.join(root,'src/gdOperationSpec.js'),path.join(dir,'src/gdOperationSpec.js'));fs.copyFileSync(path.join(root,'src/gdGuidance.js'),path.join(dir,'src/gdGuidance.js'));fs.symlinkSync(path.join(root,'skills'),path.join(dir,'skills'),'dir');
+ try{fs.cpSync(path.join(root,'server'),path.join(dir,'server'),{recursive:true});fs.mkdirSync(path.join(dir,'src'));fs.copyFileSync(path.join(root,'src/dateRange.js'),path.join(dir,'src/dateRange.js'));fs.copyFileSync(path.join(root,'src/xjReportSpec.js'),path.join(dir,'src/xjReportSpec.js'));fs.copyFileSync(path.join(root,'src/gdOperationSpec.js'),path.join(dir,'src/gdOperationSpec.js'));fs.copyFileSync(path.join(root,'src/gdGuidance.js'),path.join(dir,'src/gdGuidance.js'));fs.symlinkSync(path.join(root,'skills'),path.join(dir,'skills'),'dir');
  const source=`
  import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
  import {createGdAdapter} from './server/gdadapter.mjs';import * as s from './server/store.mjs';import {getDemoTask} from './server/demostore.mjs';import {getAoTask} from './server/aostore.mjs';import {getZjTask} from './server/zjstore.mjs';import {getRequest} from './server/xjstore.mjs';import {getXsTask} from './server/xsstore.mjs';
@@ -22,6 +22,10 @@ test('九类自动化真实建任务、完整材料转交、超量拆批、确�
  await run('xj',{tenantId:'123',templateId:'text-project',periodStart:'2026-11-01',periodEnd:'2026-11-30',metricsJson:'{}',reportFiles:'0'});assert.equal(getRequest('gj_xj').tenant_id,'123');assert.equal(getRequest('gj_xj').tenant,'123');assert.equal(JSON.parse(getRequest('gj_xj').files)[0].abs,order.attachments[0].path);
  await run('xj',{tenantId:'123',botId:'456',table:'inbound',templateId:'saas-general',periodStart:'2026-11-01',periodEnd:'2026-12-01'},'inbound_report');assert.equal(getRequest('gj_inbound_report').call_direction,'inbound');assert.equal(getRequest('gj_inbound_report').bot_id,'456');
  await run('ao',{botId:'456',tenantId:'123',mode:'called',table:'inbound',days:3,requirementBrief:'优化'},'inbound_agent');assert.equal(getAoTask('gj_inbound_agent').params.table,'inbound');assert.equal(getAoTask('gj_inbound_agent').params.days,3);
+ for(const kind of ['zj','saas','ao']){
+  const p={botId:'456',tenantId:'123',table:'inbound',callSource:'fetch',mode:'called',prompt:'依据',requirementBrief:'目标',periodStart:'2024-02-29',periodEnd:'2024-03-01'};
+  await run(kind,p,'calendar_'+kind);const record=kind==='zj'?getZjTask('gj_calendar_'+kind):kind==='ao'?getAoTask('gj_calendar_'+kind):s.getTask('gj_calendar_'+kind);const params=typeof record.params==='string'?JSON.parse(record.params):record.params;assert.equal(params.periodStart,p.periodStart);assert.equal(params.periodEnd,p.periodEnd);
+ }
  await assert.rejects(()=>run('xj',{tenantId:'123',templateId:'saas-general'},'unknown_direction'),/通话方向/);assert.equal(getRequest('gj_unknown_direction'),null);
  assert.ok(launches.every(x=>x[2]===false));s.db.close();
  `;

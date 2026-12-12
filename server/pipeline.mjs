@@ -1,3 +1,4 @@
+import { callDateRange } from './xjrange.mjs';
 import {requireCallDirection,callDirectionLabel,CALL_TABLES} from './calldirection.mjs';
 // pipeline.mjs —— 任务流水线：话术包导出 → 通话取数 → 巡检 → 待优化库
 import fs from 'node:fs';
@@ -471,10 +472,8 @@ export async function stageFetch(taskId, task) {
     }
   }
 
-  const days = task.params?.days ?? 30;
-  const fmt = d => d.toISOString().slice(0, 10).replace(/-/g, '');
-  const dtTo = fmt(new Date());
-  const dtFrom = fmt(new Date(Date.now() - days * 86400e3));
+  const range = callDateRange(task.params, 30, true);
+  const dtFrom = range.start.replaceAll('-', ''), dtTo = range.end.replaceAll('-', '');
   const inbound = requireCallDirection(task.params?.table) === 'inbound';
 
   updateTask(taskId, { stage_detail: `DLC 取数 ${dtFrom}~${dtTo}（company_id=${companyId}，${callDirectionLabel(task.params?.table)}）…`, progress: 72 });

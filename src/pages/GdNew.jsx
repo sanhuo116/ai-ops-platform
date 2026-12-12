@@ -1,3 +1,5 @@
+import { PeriodPicker } from '../components/DateRangePicker.jsx'
+import { readPeriod, formatPeriod, validateDateRange } from '../dateRange.js'
 import { apiFetch, appPath } from '../platform.js'
 import React, { useState, useRef, useEffect } from 'react'
 import { requiresGdDirection, validateGdSelectors } from '../gdOrderInput.js'
@@ -84,6 +86,7 @@ export default function GdNew() {
     try {
       if (needEngine && !version) throw new Error('请选择版本（saas 或私有化）')
       if (needEngine && !engine) throw new Error('请选择引擎（agent 或规则版）')
+      if(!isMake){const r=readPeriod(period);validateDateRange(r.start,r.end)}
       validateGdSelectors({type, tenant_id:tenantId, bot_id:botId, call_direction:callDirection})
       const fd = new FormData()
       fd.append('title', title || [media, type].filter(Boolean).join('-'))
@@ -96,7 +99,7 @@ export default function GdNew() {
       fd.append('requirements', requirements)
       fd.append('tenant_id', tenantId)
       fd.append('bot_id', botId)
-      fd.append('period', period)
+      fd.append('period', period ? formatPeriod(readPeriod(period)) : '')
       fd.append('due_date', dueDate)
       fd.append('remarks', remarks)
       if (repeat) {
@@ -238,10 +241,9 @@ export default function GdNew() {
             <GdTenantBotFields tenantId={tenantId} botId={botId} onTenantChange={setTenantId} onBotChange={setBotId}/>
 
             {!isMake && (
-              <Field label="周期" required>
-                <input value={period} onChange={e => setPeriod(e.target.value)} placeholder="如 2024-08 或 2024-07-01~2024-08-31"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
-              </Field>
+              <div>
+                <PeriodPicker label="需求周期" value={period} onChange={setPeriod} required />
+              </div>
             )}
 
             <Field label="备注">

@@ -1,3 +1,4 @@
+import DateRangePicker from '../components/DateRangePicker.jsx'
 import React, { useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Upload, X, Loader2, ArrowRight } from 'lucide-react'
@@ -93,13 +94,7 @@ export default function XjSubmit() {
               {Object.entries(XJ_TEMPLATES).filter(([, t]) => t.scene === scene).map(([id, t]) => <option key={id} value={id}>{t.name}</option>)}
             </select>
           </label>}
-          <fieldset><legend className="text-sm font-medium mb-2">报告周期 <span className="text-destructive">*</span></legend>
-            <div className="flex items-center gap-3">
-              <input aria-label="开始日期" type="date" required value={start} max={end || undefined} onChange={e => setStart(e.target.value)} className={inputClass + ' min-w-0 !mt-0'} />
-              <span className="text-muted-foreground text-sm">至</span>
-              <input aria-label="结束日期" type="date" required value={end} min={start || undefined} onChange={e => setEnd(e.target.value)} className={inputClass + ' min-w-0 !mt-0'} />
-            </div>
-          </fieldset>
+          <DateRangePicker label="报告周期" start={start} end={end} required onChange={r=>{setStart(r.start);setEnd(r.end)}} />
           {voice ? <>
             <fieldset><legend className="text-sm font-medium mb-2">数据来源</legend>
               <div className="flex gap-5 text-sm">{[['auto', '自动取数'], ['upload', '上传通话记录']].map(([key, label]) => <label key={key} className="flex items-center gap-2 cursor-pointer"><input type="radio" name="source" checked={source === key} onChange={() => { setSource(key); setError('') }} />{label}</label>)}</div>

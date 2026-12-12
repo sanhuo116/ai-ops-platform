@@ -1,3 +1,4 @@
+import { callDateRange } from './xjrange.mjs';
 import {requireCallDirection,callDirectionLabel,CALL_TABLES} from './calldirection.mjs';
 // zjpipeline.mjs —— Agent质检任务管线
 // 阶段：export(话术包导出·bot信息) → fetch(通话取数) → inspect(zhijian-all 引擎) → deliver(按天报告落盘) → notify(飞书推送)
@@ -58,7 +59,7 @@ async function stageExport(taskId, task, io) {
 }
 
 // ---------------- 阶段：fetch（DLC 取数 → calls.jsonl，带 day/start_time 元数据） ----------------
-async function stageFetch(taskId, task, io) {
+export async function stageFetch(taskId, task, io) {
   updateZjTask(taskId, { stage: 'fetch', stage_detail: '通话取数（DLC）…', progress: 35 });
   const uploadFile = task.params?.uploadFile;
   if (uploadFile && fs.existsSync(uploadFile)) {
@@ -79,10 +80,8 @@ async function stageFetch(taskId, task, io) {
       throw new Error('任务缺少 companyId（数据租户号）且自动解析失败：' + String(e.message || e).slice(0, 120));
     }
   }
-  const days = task.params?.days ?? 7;
-  const fmt = d => d.toISOString().slice(0, 10).replace(/-/g, '');
-  const dtFrom = fmt(new Date(Date.now() - days * 86400e3));
-  const dtTo = fmt(new Date());
+  const range = callDateRange(task.params, 7, true);
+  const dtFrom = range.start.replaceAll('-', ''), dtTo = range.end.replaceAll('-', '');
   const inbound = requireCallDirection(task.params?.table) === 'inbound';
   updateZjTask(taskId, { stage_detail: `DLC 取数 ${dtFrom}~${dtTo}（${callDirectionLabel(task.params?.table)}）…`, progress: 40 });
   log5(io, taskId, `fetch: DLC ${dtFrom}~${dtTo} company=${companyId}`);

@@ -51,19 +51,27 @@ test('质检建群与工单复用已核实的当前应用身份，收件人去�
   assert.equal(result.chatId, chatId);
 });
 
-test('SaaS 实际取数阶段生成的关联 SQL 两端日期都带别名，并产出对话', () => {
+test('规则优化与质检按日历区间生成呼入/外呼SQL，日期优先天数且含首尾', () => {
   const root = path.resolve(new URL('..', import.meta.url).pathname);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-dlc-sql-'));
   try {
     fs.cpSync(path.join(root, 'server'), path.join(dir, 'server'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.copyFileSync(path.join(root, 'src/dateRange.js'), path.join(dir, 'src/dateRange.js'));
     fs.mkdirSync(path.join(dir, 'fake-skill/scripts'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'fake-skill/scripts/tencent_query.py'), '');
     fs.writeFileSync(path.join(dir, 'fake-skill/scripts/keychain_credentials.py'), 'console.log("fixture")');
-    fs.writeFileSync(path.join(dir, 'server/skillpaths.mjs'), `export const dlcSkillDir=()=>${JSON.stringify(path.join(dir,'fake-skill'))};export const pythonBin=()=>${JSON.stringify(process.execPath)};`);
-    fs.writeFileSync(path.join(dir, 'server/dlcquery.mjs'), `import assert from 'node:assert/strict';export function dlcQuery(sql){assert.match(sql,/l\\.dt >= '[0-9]+' AND l\\.dt <= '[0-9]+'/);assert.doesNotMatch(sql,/AND dt\\b/);return [{call_id:'a',speaker_type:'AI',content:'您好'}]}`);
+    fs.writeFileSync(path.join(dir, 'server/skillpaths.mjs'), `export const dlcSkillDir=()=>${JSON.stringify(path.join(dir,'fake-skill'))};export const pythonBin=()=>${JSON.stringify(process.execPath)};export const reviewSkillDir=()=>null;`);
+    fs.writeFileSync(path.join(dir, 'server/dlcquery.mjs'), `import assert from 'node:assert/strict';import fs from 'node:fs';export function dlcQuery(sql){assert.match(sql,/>= '20240229'/);assert.match(sql,/<= '20240301'/);fs.appendFileSync('sql.log',sql+'\\n');if(sql.includes('inbound_instance_log')){assert.match(sql,/l\\.dt >= '[0-9]+' AND l\\.dt <= '[0-9]+'/);assert.doesNotMatch(sql,/AND dt\\b/);return [{call_id:'a',speaker_type:'AI',content:'您好',start_time:'2024-02-29 09:00:00'}]}assert.match(sql,/dwd_call_call_instance_sh_di/);return [{call_instance_id:'a',content:['1:AI:您好'],start_time:'2024-03-01 09:00:00'}]}`);
+    fs.writeFileSync(path.join(dir, 'server/companyresolve.mjs'), 'export function resolveCompanyId(){throw Error("测试禁止真实解析租户")}');
     const run = spawnSync(process.execPath, ['--input-type=module', '-e', `
-import assert from 'node:assert/strict';import fs from 'node:fs';import {stageFetch} from './server/pipeline.mjs';import {db} from './server/store.mjs';
-fs.mkdirSync('data/tasks/synthetic',{recursive:true});const r=await stageFetch('synthetic',{bot_id:'1',company_id:'2',params:{table:'inbound'}});assert.equal(r.calls.length,1);assert.equal(r.calls[0].turns.length,1);db.close();
+import assert from 'node:assert/strict';import fs from 'node:fs';import {stageFetch} from './server/pipeline.mjs';import {stageFetch as fetchZj} from './server/zjpipeline.mjs';import {createZjTask,getZjTask} from './server/zjstore.mjs';import {db} from './server/store.mjs';
+for(const table of ['inbound','outbound']){
+ const params={table,companyId:'2',periodStart:'2024-02-29',periodEnd:'2024-03-01',days:999};
+ fs.mkdirSync('data/tasks/'+table,{recursive:true});const r=await stageFetch(table,{bot_id:'1',company_id:'2',params});assert.equal(r.calls.length,1);assert.equal(r.calls[0].turns.length,1);
+ const id='qc-'+table;createZjTask(id,'1',params);fs.mkdirSync('data/zj-tasks/'+id,{recursive:true});assert.equal(await fetchZj(id,{...getZjTask(id),params}),1);assert.match(fs.readFileSync('data/zj-tasks/'+id+'/calls.jsonl','utf8'),/2024-0[23]-/);
+}
+assert.equal((fs.readFileSync('sql.log','utf8').match(/SELECT/g)||[]).length,4);db.close();
 `], { cwd: dir, encoding: 'utf8', timeout: 10000 });
     assert.equal(run.status, 0, run.stdout + run.stderr);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

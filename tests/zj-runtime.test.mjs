@@ -22,7 +22,9 @@ test('平台质检通过真实引擎和按天 Word 交付，保留红线与规�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-zj-test-'));
   try {
     fs.mkdirSync(path.join(dir, 'server'));
-    for (const f of ['calldirection.mjs', 'store.mjs', 'skillpaths.mjs', 'zjstore.mjs', 'zjengine.mjs', 'zjpipeline.mjs', 'dlcquery.mjs', 'zjresult.mjs']) {
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.copyFileSync(path.join(root, 'src/dateRange.js'), path.join(dir, 'src/dateRange.js'));
+    for (const f of ['xjrange.mjs', 'calldirection.mjs', 'store.mjs', 'skillpaths.mjs', 'zjstore.mjs', 'zjengine.mjs', 'zjpipeline.mjs', 'dlcquery.mjs', 'zjresult.mjs']) {
       fs.copyFileSync(path.join(root, 'server', f), path.join(dir, 'server', f));
     }
     fs.symlinkSync(path.join(root, 'skills'), path.join(dir, 'skills'), 'dir');
