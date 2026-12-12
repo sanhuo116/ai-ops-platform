@@ -1,3 +1,4 @@
+import KwModeNav from '../components/KwModeNav.jsx'
 import { apiFetch } from '../platform.js'
 import React, { useEffect, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -141,6 +142,8 @@ export default function KwSingle() {
         <p className="sub">一句用户问句 → 15 条泛化问句 + 10 条规避案例 + 三段式正则（可编辑重跑）</p>
       </div>
 
+      <KwModeNav />
+
       <div className="card p-4 space-y-3">
         <div className="flex gap-2">
           <input value={question} onChange={e => setQuestion(e.target.value)} placeholder="例如：我下载了这个app"
@@ -216,7 +219,7 @@ export default function KwSingle() {
           )}
 
           {task.status === 'done' && (
-            <button onClick={() => nav(`/kw/single/tasks/${task.id}`)} className="text-sm text-primary hover:underline">
+            <button onClick={() => nav(`/kw/tasks/single/${task.id}`)} className="text-sm text-primary hover:underline">
               查看任务详情 →
             </button>
           )}

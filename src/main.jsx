@@ -9,11 +9,8 @@ import PlanetQr from './pages/PlanetQr.jsx'
 import Tasks, { TaskSubmit } from './pages/Tasks.jsx'
 import TaskDetail from './pages/TaskDetail.jsx'
 import Libs from './pages/Libs.jsx'
-import KwSingle from './pages/KwSingle.jsx'
-import KwSingleTasks from './pages/KwSingleTasks.jsx'
+import { KwSubmit, KwTasks, KwLegacyDetail } from './pages/KwWorkspace.jsx'
 import KwSingleDetail from './pages/KwSingleDetail.jsx'
-import KwBatch from './pages/KwBatch.jsx'
-import KwBatchTasks from './pages/KwBatchTasks.jsx'
 import KwBatchDetail from './pages/KwBatchDetail.jsx'
 import XjSubmit from './pages/XjSubmit.jsx'
 import XjReports from './pages/XjReports.jsx'
@@ -61,10 +58,8 @@ const navGroups = [
         label: '关键词生成',
         icon: KeyRound,
         items: [
-          { to: '/kw/single', label: '单句 · 提交入口', icon: MessageSquarePlus, end: true },
-          { to: '/kw/single/tasks', label: '单句 · 任务库', icon: Library },
-          { to: '/kw/batch', label: '批量 · 提交入口', icon: Inbox, end: true },
-          { to: '/kw/batch/tasks', label: '批量 · 任务库', icon: FolderOpen },
+          { to: '/kw/new', label: '提交入口', icon: MessageSquarePlus, end: true },
+          { to: '/kw/tasks', label: '任务库', icon: Library },
         ],
       },
       {
@@ -322,12 +317,16 @@ createRoot(document.getElementById('root')).render(
         <Route path="/tasks" element={<Tasks />} />
         <Route path="/tasks/:id" element={<TaskDetail />} />
         <Route path="/libs/:kind" element={<Libs />} />
-        <Route path="/kw/single" element={<KwSingle />} />
-        <Route path="/kw/single/tasks" element={<KwSingleTasks />} />
-        <Route path="/kw/single/tasks/:id" element={<KwSingleDetail />} />
-        <Route path="/kw/batch" element={<KwBatch />} />
-        <Route path="/kw/batch/tasks" element={<KwBatchTasks />} />
-        <Route path="/kw/batch/tasks/:id" element={<KwBatchDetail />} />
+        <Route path="/kw/new" element={<KwSubmit />} />
+        <Route path="/kw/tasks" element={<KwTasks />} />
+        <Route path="/kw/tasks/single/:id" element={<KwSingleDetail />} />
+        <Route path="/kw/tasks/batch/:id" element={<KwBatchDetail />} />
+        <Route path="/kw/single" element={<Navigate to="/kw/new?mode=single" replace />} />
+        <Route path="/kw/single/tasks" element={<Navigate to="/kw/tasks?mode=single" replace />} />
+        <Route path="/kw/single/tasks/:id" element={<KwLegacyDetail mode="single" />} />
+        <Route path="/kw/batch" element={<Navigate to="/kw/new?mode=batch" replace />} />
+        <Route path="/kw/batch/tasks" element={<Navigate to="/kw/tasks?mode=batch" replace />} />
+        <Route path="/kw/batch/tasks/:id" element={<KwLegacyDetail mode="batch" />} />
         <Route path="/sy/new" element={<SyNew />} />
         <Route path="/sy/tasks" element={<SyTasks />} />
         <Route path="/sy/tasks/:id" element={<SyTaskDetail />} />

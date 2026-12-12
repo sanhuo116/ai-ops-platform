@@ -1,3 +1,4 @@
+import KwModeNav from '../components/KwModeNav.jsx'
 import { apiFetch } from '../platform.js'
 import React, { useEffect, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -45,6 +46,8 @@ export default function KwSingleTasks() {
         </div>
       </div>
 
+      <KwModeNav tasks />
+
       <div className="card overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-secondary/50 text-muted-foreground">
@@ -67,7 +70,7 @@ export default function KwSingleTasks() {
               const v = r.verified || {}
               const pass = v.ok
               return (
-                <tr key={t.id} className="border-t border-border hover:bg-secondary/30 cursor-pointer" onClick={() => nav(`/kw/single/tasks/${t.id}`)}>
+                <tr key={t.id} className="border-t border-border hover:bg-secondary/30 cursor-pointer" onClick={() => nav(`/kw/tasks/single/${t.id}`)}>
                   <td className="px-4 py-3 font-medium">{t.question}</td>
                   <td className="px-4 py-3"><StatusPill status={t.status} error={t.error} /></td>
                   <td className="px-4 py-3">

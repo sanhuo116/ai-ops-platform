@@ -1,3 +1,4 @@
+import KwModeNav from '../components/KwModeNav.jsx'
 import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -27,6 +28,8 @@ export default function KwBatchTasks() {
         <SearchBox value={q} onChange={setQ} placeholder="搜批次ID/来源/状态…" className="w-60" />
       </div>
 
+      <KwModeNav tasks />
+
       <div className="card overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-secondary/50 text-muted-foreground">
@@ -49,7 +52,7 @@ export default function KwBatchTasks() {
               const finished = (b.done || 0) + (b.failed || 0)
               const pct = b.total ? Math.round((finished / b.total) * 100) : 0
               return (
-                <tr key={b.id} className="border-t border-border hover:bg-secondary/30 cursor-pointer" onClick={() => nav(`/kw/batch/tasks/${b.id}`)}>
+                <tr key={b.id} className="border-t border-border hover:bg-secondary/30 cursor-pointer" onClick={() => nav(`/kw/tasks/batch/${b.id}`)}>
                   <td className="px-4 py-3">
                     <div className="font-medium">{b.name}</div>
                     <div className="text-xs text-muted-foreground mono">{b.id}</div>

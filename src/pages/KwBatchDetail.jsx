@@ -39,7 +39,7 @@ export default function KwBatchDetail() {
   return (
     <div className="p-6 lg:p-8 max-w-6xl mx-auto space-y-5">
       <div className="flex items-center gap-3">
-        <Link to="/kw/batch/tasks" className="text-muted-foreground hover:text-foreground"><ArrowLeft size={18} /></Link>
+        <Link to="/kw/tasks?mode=batch" className="text-muted-foreground hover:text-foreground"><ArrowLeft size={18} /></Link>
         <div className="flex-1">
           <h1>{batch.name}</h1>
           <p className="text-sm text-muted-foreground mt-0.5 mono text-xs">{batch.id} · {batch.filename || '粘贴文本'}</p>
@@ -84,7 +84,7 @@ export default function KwBatchDetail() {
               const clickable = (t.status === 'done' || t.status === 'failed') && t.result
               return (
                 <tr key={t.id} className={`border-t border-border ${clickable ? 'cursor-pointer hover:bg-secondary/30' : ''}`}
-                  onClick={() => clickable && nav(`/kw/single/tasks/${t.id}`)}>
+                  onClick={() => clickable && nav(`/kw/tasks/single/${t.id}`)}>
                   <td className="px-4 py-2.5 text-xs text-muted-foreground mono">{t.seq}</td>
                   <td className="px-4 py-2.5 font-medium">
                     {t.question}

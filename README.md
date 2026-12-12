@@ -119,12 +119,10 @@ npm start         # 启动本机后端，部署入口见下文 Nginx 部署与�
 | `/tasks/:id` | 任务详情：走向正确率、分支判定分布、知识库巡检、**待优化库列表**、CSV 导出 |
 | `/libs/branch` | **正则库**：67966（公安 SaaS 测试租户）全局分支库 327 组 / 2421 条正则 |
 | `/libs/question` | **问题库**：67966 问题库 128 组 / 1012 条正则 |
-| `/kw/single` | **关键词生成 · 单句提交入口**：一句问句 → 15 泛化 + 10 规避 + 三段式正则，可编辑后重跑 |
-| `/kw/single/tasks` | **关键词生成 · 单句任务库**：历史任务与验证结果 |
-| `/kw/single/tasks/:id` | 单句任务详情：正则/列表编辑、逐条命中明细、重跑验证 |
-| `/kw/batch` | **关键词生成 · 批量提交入口**：粘贴或上传问句清单，仅展示进度与状态 |
-| `/kw/batch/tasks` | **关键词生成 · 批量任务库**：批次历史 |
-| `/kw/batch/tasks/:id` | 批次详情：每条问句的进度与验证结果 |
+| `/kw/new?mode=single\|batch` | **关键词生成 · 提交入口**：选择单句输入或批量导入，单句支持结果编辑与重跑 |
+| `/kw/tasks?mode=single\|batch` | **关键词生成 · 任务库**：切换查看单句历史或批量批次 |
+| `/kw/tasks/single/:id` | 单句任务详情：正则/列表编辑、逐条命中明细、重跑验证 |
+| `/kw/tasks/batch/:id` | 批次详情：每条问句的进度与验证结果 |
 | `/sy/new` | **私有化话术包直优 · 任务提交入口**：通话记录导入（zip/xlsx/csv/jsonl，后台流式解析）+ botId 提交 |
 | `/sy/tasks` | **私有化话术包直优 · 执行结果**：六阶段进度（导入→话术包导出→引擎构建→全量巡检→正则优化回归→四件套交付）、KPI、四件套下载 |
 | `/xs/new` | **相似问泛化 · 任务提交**：知识库表格上传（名称/分组/答案）+ 租户/bot/场景（九大场景+其他）+ 每条生成数 |
@@ -176,6 +174,9 @@ npm start         # 启动本机后端，部署入口见下文 Nginx 部署与�
 上传包写入本地开发态副本并提供优化包下载；私有化在线任务写入 dev；SaaS 写入任务的优化副本 bot，取消流水线自动同步。旧版整批同步入口已关闭。四件套保留巡检时的报告快照，后续写入结果以在线清单和 `review-backups/` 提交记录为准。历史任务缺少完整原始问题或知识库快照时会明确提示，重新巡检可补齐。接口：`GET /api/{sy/}tasks/:id/review`、`PUT .../review/selection`、`POST .../review/submit`、`GET .../review/bundle`。回归：`node --test tests/optimization-review.test.mjs`，详见 [发布说明](docs/2026-12-09-rule-review-selection.md)。
 
 ## 关键词生成（单句 / 批量）
+
+关键词生成导航统一为“提交入口”和“任务库”，进入后切换单句/批量；提交入口切换保留两种表单的输入、文件与进行中的任务。统一地址为 `/kw/new?mode=single|batch` 和 `/kw/tasks?mode=single|batch`，默认单句；任务库与提交入口互跳保留当前方式。原 `/kw/single`、`/kw/batch` 及各自任务库/详情链接继续兼容，历史工单交付链接仍可打开。回归：`node --test tests/kw-navigation.test.mjs`。
+
 
 把一句用户问句沉淀成「15 条泛化问句 + 10 条规避案例 + 三段式正则」，交付标准：**泛化 15/15 命中、规避 10/10 不命中**（本地逐条验证）。方法沉淀见技能 `zhengze-shengcheng`（`~/.agents/skills/zhengze-shengcheng/`）。
 
