@@ -15,7 +15,7 @@ test('完整服务重启保留失败终态，历史超限任务停止，匿名 A
   let child;
   try {
     fs.cpSync(path.join(root, 'server'), path.join(dir, 'server'), { recursive: true });
-    fs.mkdirSync(path.join(dir,'src'));fs.copyFileSync(path.join(root,'src/gdOperationSpec.js'),path.join(dir,'src/gdOperationSpec.js'));fs.copyFileSync(path.join(root,'src/gdGuidance.js'),path.join(dir,'src/gdGuidance.js'));
+    fs.mkdirSync(path.join(dir,'src'));fs.copyFileSync(path.join(root,'src/gdOperationSpec.js'),path.join(dir,'src/gdOperationSpec.js'));fs.copyFileSync(path.join(root,'src/gdGuidance.js'),path.join(dir,'src/gdGuidance.js'));fs.copyFileSync(path.join(root,'src/gdOrderInput.js'),path.join(dir,'src/gdOrderInput.js'));
     for (const name of ['skills', 'seed']) fs.symlinkSync(path.join(root, name), path.join(dir, name), 'dir');
     const fixture = spawnSync(process.execPath, ['--input-type=module', '-e', `
 import {createKwTask,updateKwTask,db} from './server/store.mjs';

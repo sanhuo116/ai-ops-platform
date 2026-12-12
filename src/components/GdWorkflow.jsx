@@ -1,3 +1,4 @@
+import { GD_CALL_DIRECTIONS, requiresGdDirection } from '../gdOrderInput.js'
 import { GdManualDelivery, GdTakeover } from './GdDeliverables.jsx'
 import React, { useEffect, useState } from 'react'
 import { apiFetch, appPath } from '../platform.js'
@@ -44,9 +45,9 @@ function OperationField({f,op,order,disabled,change,operations,help}){
 export default function GdWorkflow({order,onChange,user}){
  const w=order.workflow, fingerprint=JSON.stringify(w.plan)
  const hydrate=plan=>w.confirmed_revision?plan:inheritPlan(plan,order)
- const initialBase=()=>Object.fromEntries(['receiver','due_date','requirements','remarks','tenant_name','tenant_id','bot_id','period','version','engine'].map(k=>[k,order[k]||'']))
+ const initialBase=()=>Object.fromEntries(['receiver','due_date','requirements','remarks','call_direction','tenant_id','bot_id','period','version','engine'].map(k=>[k,order[k]||'']))
  const [draft,setDraft]=useState(()=>hydrate(w.plan)),[base,setBase]=useState(initialBase),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[detail,setDetail]=useState(''),[identity,setIdentity]=useState(''),[checking,setChecking]=useState(false),[checkError,setCheckError]=useState(''),[baseOpen,setBaseOpen]=useState(false),[editingFields,setEditingFields]=useState(()=>new Set())
- useEffect(()=>{setDraft(hydrate(w.plan));setBase(Object.fromEntries(['receiver','due_date','requirements','remarks','tenant_name','tenant_id','bot_id','period','version','engine'].map(k=>[k,order[k]||''])));setDirty(false);setEditingFields(new Set())},[order.id,fingerprint,w.revision])
+ useEffect(()=>{setDraft(hydrate(w.plan));setBase(Object.fromEntries(['receiver','due_date','requirements','remarks','call_direction','tenant_id','bot_id','period','version','engine'].map(k=>[k,order[k]||''])));setDirty(false);setEditingFields(new Set())},[order.id,fingerprint,w.revision])
  const owner=user?.id&&w.submitter_id===`account:${user.id}`,receiver=user?.name===order.receiver
  const editable=owner&&['needs_info','awaiting_scope'].includes(order.status)
  const issues=explainGaps(draft,{...order,...base}), userIssues=issues.filter(i=>i.owner==='submitter'), systemIssues=issues.filter(i=>i.owner==='system')
@@ -93,7 +94,7 @@ export default function GdWorkflow({order,onChange,user}){
   {editable&&<details className="card p-4 space-y-3" open={baseOpen||userIssues.some(i=>i.target.startsWith('gd-base-'))} onToggle={e=>setBaseOpen(e.currentTarget.open)}>
    <summary className="cursor-pointer font-semibold">工单信息（已自动带入，可展开修改）</summary>
    <p className="text-xs text-muted-foreground">已录入信息会直接带入下方建议操作；需求有变化时，直接点击“重新分析需求”，系统会一并保存修改。</p>
-   {editable&&<div className="grid sm:grid-cols-2 gap-3">{[['receiver','接收人'],['due_date','期望交付日期'],['tenant_name','租户名称'],['tenant_id','租户ID'],['bot_id','botID'],['period','需求周期'],['version','版本'],['engine','引擎'],['requirements','需求与交付要求'],['remarks','备注']].map(([k,label])=><label id={`gd-base-${k}`} key={k} className="scroll-mt-6 text-sm space-y-1 block"><span>{label}</span>{['receiver','version','engine'].includes(k)?<select disabled={busy} className={inputClass} value={base[k]||''} onChange={e=>{changeBase(k,e.target.value)}}><option value="">请选择</option>{(k==='receiver'?['三火','吉米']:k==='version'?['saas','私有化']:['agent','规则版']).map(v=><option key={v}>{v}</option>)}</select>:<input disabled={busy} className={inputClass} type={k==='due_date'?'date':'text'} value={base[k]||''} onChange={e=>changeBase(k,e.target.value)}/>}</label>)}</div>}
+   {editable&&<div className="grid sm:grid-cols-2 gap-3">{[['receiver','接收人'],['due_date','期望交付日期'],['call_direction','通话方向'],['tenant_id','租户ID'],['bot_id','botID'],['period','需求周期'],['version','版本'],['engine','引擎'],['requirements','需求与交付要求'],['remarks','备注']].filter(([k])=>k!=='call_direction'||requiresGdDirection(order.type)).map(([k,label])=><label id={`gd-base-${k}`} key={k} className="scroll-mt-6 text-sm space-y-1 block"><span>{label}</span>{['receiver','version','engine','call_direction'].includes(k)?<select disabled={busy} className={inputClass} value={base[k]||''} onChange={e=>{changeBase(k,e.target.value)}}><option value="">请选择</option>{(k==='receiver'?['三火','吉米']:k==='version'?['saas','私有化']:k==='engine'?['agent','规则版']:GD_CALL_DIRECTIONS.map(d=>d.value)).map(v=><option key={v} value={v}>{GD_CALL_DIRECTIONS.find(d=>d.value===v)?.label||v}</option>)}</select>:<input disabled={busy} className={inputClass} type={k==='due_date'?'date':'text'} value={base[k]||''} onChange={e=>changeBase(k,e.target.value)}/>}</label>)}</div>}
   </details>}
   <section className="card p-4 space-y-5" aria-label="需求理解与操作确认">
    <div className="space-y-3">

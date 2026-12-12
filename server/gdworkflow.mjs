@@ -1,3 +1,4 @@
+import { validateGdSelectors } from '../src/gdOrderInput.js';
 import { validateManualDelivery } from '../src/gdOperationSpec.js';
 import { orderDeliverables, buildGdAnalytics, inferLegacyKind } from './gdartifacts.mjs';
 import { gapSummary } from '../src/gdGuidance.js';
@@ -76,7 +77,8 @@ export function createGdWorkflow({db,getOrder,updateOrder,analyze,dispatch,readT
   const raw=body.plan;if(!raw||!Array.isArray(raw.operations)||raw.operations.length>100)fail('操作方案格式无效（最多100项）');const unique=new Set();
   const operations=raw.operations.map(x=>{if(!/^[\w-]{1,50}$/.test(x.id||'')||unique.has(x.id)||!GD_OPERATIONS[x.kind])fail('操作编号重复或类型无效');unique.add(x.id);return{id:x.id,kind:x.kind,selected:x.selected===true,reason:String(x.reason||'').slice(0,3000),dependsOn:Array.isArray(x.dependsOn)?x.dependsOn.map(String):[],params:normalizeParams(x.kind,x.params)};});
   let plan={...o.workflow.plan,summary:String(raw.summary||''),operations,analysisError:''};
-  const patch={};for(const k of ['tenant_id','tenant_name','bot_id','period','due_date','requirements','remarks','receiver','version','engine','media','title'])if(body.order?.[k]!==undefined)patch[k]=String(body.order[k]).trim();
+  const patch={};for(const k of ['tenant_id','call_direction','bot_id','period','due_date','requirements','remarks','receiver','version','engine','media','title'])if(body.order?.[k]!==undefined)patch[k]=String(body.order[k]).trim();
+  if(['tenant_id','bot_id','call_direction'].some(k=>Object.hasOwn(patch,k)))validateGdSelectors({...o,...patch});
   if(patch.receiver&&!resolveReceiver(patch.receiver).openId)fail('接收人需选择已配置飞书身份的三火或吉米');
   plan=inheritPlan(plan,{...o,...patch},o);
   plan.gaps=validatePlan({...o,...patch},plan);

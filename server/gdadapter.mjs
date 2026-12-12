@@ -7,6 +7,7 @@ import {spawn} from 'node:child_process';import {fileURLToPath} from 'node:url';
 import {SCENES} from './xsrunner.mjs';import {probeBundle} from './gdbundle.mjs';
 export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
  const data=path.resolve('data');
+ const targetTenant=(p,order)=>{const id=String(p.tenantId||order.tenant_id||'').trim();if(!/^[1-9]\d*$/.test(id))throw Error('请在工单或操作清单填写租户ID，例如67966；不能使用租户名称匹配');return id;};
  const lookup={demo:demo.getDemoTask,kw:s.getKwBatch,xs:xs.getXsTask,xj:xj.getRequest,zj:zj.getZjTask,ao:ao.getAoTask,saas:s.getTask,private:s.getSyTask,lt:s.getLtTask};
  const urls={demo:'/demo/tasks',kw:'/kw/batch/tasks',xs:'/xs/tasks',xj:'/xj/reports',zj:'/zj/tasks',ao:'/ao/tasks',saas:'/tasks',private:'/sy/tasks',lt:'/lt'};
  const taskUrl=(module,id)=>module==='lt'?`/lt/${lookup.lt(id)?.kind==='branch'?'branch':'question'}`:urls[module]+(!['lt','xj'].includes(module)?`/${id}`:'');
@@ -20,6 +21,7 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
   const checked=new Set();
   for(const op of plan.operations.filter(x=>x.selected)){
    const p=op.params;
+   if(['prompt','xj'].includes(op.kind))targetTenant(p,order);
    if(['ao','zj'].includes(op.kind)&&/^\d+$/.test(p.botId)&&!checked.has(`agent:${p.botId}`)){const g=await checkBot(p.botId);if(!g.ok)throw Error(g.message);checked.add(`agent:${p.botId}`);}
    if(['saas','private'].includes(op.kind)&&String(p.bundleFile??'')===''&&/^\d+$/.test(p.botId)&&checkRuleBot&&!checked.has(`rule:${p.botId}`)){const g=await checkRuleBot(p.botId);if(!g.ok)throw Error(g.message);checked.add(`rule:${p.botId}`);}
    if(op.kind==='zj'&&p.kbFile!==undefined&&String(p.kbFile)!==''){const parsed=await extractMaterials({attachments:[order.attachments[Number(p.kbFile)]]});if(parsed[0]?.error||!parsed[0]?.kb?.length)throw Error('质检知识库需提供可读取的标准问/答案表格');}
@@ -53,7 +55,7 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
   if(['ao','zj'].includes(kind)){const g=await checkBot(p.botId);if(!g.ok)throw Error(g.message);}
   const create=(module,id,fn)=>{if(!lookup[module](id)){s.db.exec('BEGIN IMMEDIATE');try{fn();s.db.exec('COMMIT');}catch(e){s.db.exec('ROLLBACK');throw e;}launch(module,id,false);}refs.push({id,module,url:taskUrl(module,id)});};
   const id=job.id;
-  if(kind==='prompt'){const docs=await materialInput(op,order);const normalized=docs.map(d=>`【文件：${d.name}】\n${d.text}`).join('\n\n');const fp=path.join(dir,'normalized-materials.md');fs.writeFileSync(fp,normalized);create('demo',id,()=>demo.createDemoTask(id,{tenantName:p.tenantName,needNote:`工单${order.id}\n${p.needNote}`,files:normalized?[{name:'工单整理资料.md',path:fp}]:[],templateBotId:p.templateBotId||'6411520'}));}
+  if(kind==='prompt'){const docs=await materialInput(op,order);const normalized=docs.map(d=>`【文件：${d.name}】\n${d.text}`).join('\n\n');const fp=path.join(dir,'normalized-materials.md');fs.writeFileSync(fp,normalized);create('demo',id,()=>demo.createDemoTask(id,{tenantName:targetTenant(p,order),needNote:`工单${order.id}\n${p.needNote}`,files:normalized?[{name:'工单整理资料.md',path:fp}]:[],templateBotId:p.templateBotId||'6411520'}));}
   if(kind==='kw'){
    const all=[...new Set(String(p.questions).split(/\n+/).map(x=>x.trim()).filter(Boolean))];
    for(let offset=0;offset<all.length;offset+=200){const qs=all.slice(offset,offset+200),bid=`${id}_${offset/200}`;create('kw',bid,()=>{s.createKwBatch(bid,{name:`工单${order.id}-${offset/200+1}`,filename:'工单标准问',total:qs.length});qs.forEach((question,i)=>s.createKwTask(`${bid}_${i}`,{mode:'batch',batchId:bid,seq:i+1,question}));});}
@@ -66,7 +68,7 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
    if(p.templateId==='saas-general')requireCallDirection(p.table);
    const def=templates[p.templateId];if(!def?.ready)throw Error('报告模板执行器不可用');
    const files=fileIndexes(p.reportFiles,order.attachments).map(i=>order.attachments[i]).map(a=>({name:a.name,size:a.size,abs:a.path}));
-   create('xj',id,()=>xj.createRequest(id,{tenant:p.tenantName,scenario:order.media||'',templateId:p.templateId,template:def.name||p.templateId,skill:def.skill,taskName:`工单${order.id}`,periodStart:p.periodStart,periodEnd:p.periodEnd,period:'',remarks:p.remarks||order.requirements||'',files:JSON.stringify(files),tenantId:p.tenantId||null,callDirection:p.table||null,botId:p.botId||null,metricsJson:p.metricsJson||null}));
+   create('xj',id,()=>xj.createRequest(id,{tenant:targetTenant(p,order),scenario:order.media||'',templateId:p.templateId,template:def.name||p.templateId,skill:def.skill,taskName:`工单${order.id}`,periodStart:p.periodStart,periodEnd:p.periodEnd,period:'',remarks:p.remarks||order.requirements||'',files:JSON.stringify(files),tenantId:targetTenant(p,order),callDirection:p.table||null,botId:p.botId||null,metricsJson:p.metricsJson||null}));
   }
   if(kind==='zj'){
    let kbPath='';

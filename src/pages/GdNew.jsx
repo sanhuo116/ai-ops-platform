@@ -1,11 +1,11 @@
 import { apiFetch, appPath } from '../platform.js'
 import React, { useState, useRef, useEffect } from 'react'
+import { requiresGdDirection, validateGdSelectors } from '../gdOrderInput.js'
+import { GdCallDirection, GdTenantBotFields } from '../components/GdOrderSelectors.jsx'
 import { useSearchParams } from 'react-router-dom'
 import { Loader2, CheckCircle2, AlertCircle, Play, Upload, X, FileText, Mic } from 'lucide-react'
 
-// 工单提交：字段与必填规则严格对齐 wiki《工单中心》表单
-// 话术制作：版本/引擎/接收人/要点交付要求/材料/租户id/期望交付日期必填（私有化租户默认公安saas；botid 非必填）
-// 话术巡检 & 话术优化：指定接收人/租户id/周期/期望交付日期必填；优化另需 botid；语音场景需 saas|私有化 + agent|规则版
+// 三类工单均以租户ID关联租户、必填Bot ID；巡检与优化显式选择通话方向。
 
 const TYPES = ['话术制作', '话术巡检', '话术优化']
 
@@ -37,7 +37,7 @@ export default function GdNew() {
   const [inheritedIndices, setInheritedIndices] = useState([])
   const [remarks, setRemarks] = useState('')
   const [title, setTitle] = useState('')
-  const [tenantName, setTenantName] = useState('')
+  const [callDirection, setCallDirection] = useState('')
   const [type, setType] = useState('')
   const [media, setMedia] = useState('')
   const [version, setVersion] = useState('')
@@ -57,7 +57,7 @@ export default function GdNew() {
   useEffect(() => {
     let active = true
     setDone(null); setError(''); setCopyError(''); setRepeat(null); setFiles([]); setInheritedIndices([])
-    const setters = {title:setTitle,tenant_name:setTenantName,type:setType,media:setMedia,version:setVersion,engine:setEngine,receiver:setReceiver,requirements:setRequirements,tenant_id:setTenantId,bot_id:setBotId,period:setPeriod,due_date:setDueDate,remarks:setRemarks}
+    const setters = {title:setTitle,call_direction:setCallDirection,type:setType,media:setMedia,version:setVersion,engine:setEngine,receiver:setReceiver,requirements:setRequirements,tenant_id:setTenantId,bot_id:setBotId,period:setPeriod,due_date:setDueDate,remarks:setRemarks}
     for (const setter of Object.values(setters)) setter('')
     setCopyLoading(!!copyFrom)
     if (copyFrom) (async () => {
@@ -84,9 +84,10 @@ export default function GdNew() {
     try {
       if (needEngine && !version) throw new Error('请选择版本（saas 或私有化）')
       if (needEngine && !engine) throw new Error('请选择引擎（agent 或规则版）')
+      validateGdSelectors({type, tenant_id:tenantId, bot_id:botId, call_direction:callDirection})
       const fd = new FormData()
       fd.append('title', title || [media, type].filter(Boolean).join('-'))
-      fd.append('tenant_name', tenantName)
+      if (requiresGdDirection(type)) fd.append('call_direction', callDirection)
       fd.append('type', type)
       if (media) fd.append('media', media)
       if (version) fd.append('version', version)
@@ -191,6 +192,8 @@ export default function GdNew() {
               </>
             )}
 
+            <GdCallDirection type={type} value={callDirection} onChange={setCallDirection}/>
+
             <Field label="指定接收人" required hint={isMake ? '话术制作必填' : isVoice ? '语音场景仅 三火 / 吉米' : ''}>
               <Select value={receiver} onChange={setReceiver} options={['三火', '吉米']} />
             </Field>
@@ -232,23 +235,7 @@ export default function GdNew() {
               )}
             </Field>
 
-            <Field label="租户名称" hint="如 公安SaaS测试账号 / 九江文旅">
-              <input value={tenantName} onChange={e => setTenantName(e.target.value)}
-                placeholder="如 公安SaaS测试账号"
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
-            </Field>
-
-            <Field label="租户id" hint="可在方案确认前补齐，填写实际目标租户">
-              <input value={tenantId}
-                onChange={e => setTenantId(e.target.value)}
-                placeholder="如 33023920"
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm mono focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60" />
-            </Field>
-
-            <Field label="botid" hint={isMake ? '话术制作可不填' : ''}>
-              <input value={botId} onChange={e => setBotId(e.target.value.replace(/\D/g, ''))} placeholder="如 358011"
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm mono focus:outline-none focus:ring-2 focus:ring-primary/30" />
-            </Field>
+            <GdTenantBotFields tenantId={tenantId} botId={botId} onTenantChange={setTenantId} onBotChange={setBotId}/>
 
             {!isMake && (
               <Field label="周期" required>

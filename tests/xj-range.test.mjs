@@ -10,7 +10,7 @@ test('Python真实分片器覆盖10组日期/分片/对账/空数据回归，无
 test('HTTP提交任意周期→真实取数脚本（模拟DLC）→真实Word；缓存校验、旧月份兼容、无数据均正确', {timeout:45000},async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aiops-xj-range-'));let child;
  try{
-  fs.cpSync(path.join(root,'server'),path.join(dir,'server'),{recursive:true});fs.mkdirSync(path.join(dir,'src'));fs.copyFileSync(path.join(root,'src/gdOperationSpec.js'),path.join(dir,'src/gdOperationSpec.js'));fs.copyFileSync(path.join(root,'src/gdGuidance.js'),path.join(dir,'src/gdGuidance.js'));
+  fs.cpSync(path.join(root,'server'),path.join(dir,'server'),{recursive:true});fs.mkdirSync(path.join(dir,'src'));fs.copyFileSync(path.join(root,'src/gdOperationSpec.js'),path.join(dir,'src/gdOperationSpec.js'));fs.copyFileSync(path.join(root,'src/gdGuidance.js'),path.join(dir,'src/gdGuidance.js'));fs.copyFileSync(path.join(root,'src/gdOrderInput.js'),path.join(dir,'src/gdOrderInput.js'));
   for(const name of ['skills','seed'])fs.symlinkSync(path.join(root,name),path.join(dir,name),'dir');
   const stub=path.join(dir,'fetch-fixture.py');fs.writeFileSync(stub,`
 import importlib.util,json,re,sys,pathlib

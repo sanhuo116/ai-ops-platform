@@ -1,4 +1,5 @@
 import fs from 'node:fs';import path from 'node:path';import {randomUUID} from 'node:crypto';
+import {validateGdSelectors,requiresGdDirection} from '../src/gdOrderInput.js';
 import {GD_OPERATIONS} from './gdplan.mjs';
 import {GD_INPUT_FIELDS,repeatTemplate,repeatAttachments,saveOrderAttachments} from './gdrepeat.mjs';
 export function registerGdWorkflowRoutes(route,workflow,{ok,parseMultipartAll,createOrder,getOrder,listOrders,updateOrder,uploadDir}){
@@ -31,13 +32,15 @@ export function registerGdWorkflowRoutes(route,workflow,{ok,parseMultipartAll,cr
    if(!['agent','规则版'].includes(fields.engine))throw Error('请选择引擎（agent 或规则版）');
   }
   if(!req.user?.id)throw Error('登录身份不完整，请重新登录');
+  validateGdSelectors(fields);
   const inherited=repeatAttachments(fields,getOrder,uploadDir);
   if(!String(fields.requirements||'').trim()&&!files.length&&!inherited.files.length)throw Error('请描述需求或提供需求材料');
   if(files.length+inherited.files.length>20||files.some(f=>f.content.length>200*1024*1024))throw Error('最多20个附件，单文件不超过200MB');
   const id=`gd${Date.now().toString(36)}${randomUUID().slice(0,6)}`,dir=path.join(uploadDir,id);
   const attachments=saveOrderAttachments(dir,inherited.files,files);
-  const order={attachments,submitter:req.user.name,status:'analyzing',source_order_id:inherited.sourceOrderId};
+  const order={attachments,submitter:req.user.name,status:'analyzing',source_order_id:inherited.sourceOrderId,tenant_name:''};
   for(const k of GD_INPUT_FIELDS)order[k]=String(fields[k]||'').trim();
+  if(!requiresGdDirection(order.type))order.call_direction='';
   try{createOrder(id,order);const o=await workflow.init(id,req.user);return{id,order:o};}
   catch(e){if(!getOrder(id))fs.rmSync(dir,{recursive:true,force:true});throw e;}
  }));

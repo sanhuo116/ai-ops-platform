@@ -5,7 +5,7 @@ const tips = {
  due_date: ['期望交付日期', '在工单信息中选择希望完成的日期。', '例如：2026-12-15。'],
  version: ['版本', '选择客户使用的部署版本。', '例如：使用线上平台选saas，客户独立部署选私有化。'],
  engine: ['引擎', '选择本次制作或处理的话术类型。', '例如：大模型Agent选agent，节点和正则话术选规则版。'],
- tenantName: ['目标租户', '填写本次交付所在的租户名称或ID；工单中已有的会自动带入。', '例如：公安saas测试账号，或租户ID 67966。'],
+ tenantName: ['目标租户', '填写本次交付所在的租户数字ID；工单中已有的会自动带入，不按名称匹配。', '例如：67966；不要填写租户名称。'],
  tenantId: ['租户ID', '填写取数或制作所用租户的数字ID，已有信息会自动带入。', '例如：279220；不要填写租户名称。'],
  botId: ['botID', '填写需要处理的机器人编号；若依赖本单新建Agent，系统会自动关联。', '例如：6090720。'],
  templateBotId: ['模板botID', '使用数字编号；无需指定时可使用平台默认模板。', '例如：6411520。'],
@@ -38,7 +38,7 @@ const tips = {
  customRules: ['自定义质检规则', '最多填写10条，每条包含规则名称和有效的触发规则；非必需时可以移除自定义规则。', '例如：规则名“不得保证结果”，触发词“保证成功”。'],
 }
 const fieldRules = [
- ['templateBotId',/模板botID/], ['botId',/botID/], ['tenantName',/缺少目标租户|缺少租户名称/], ['tenantId',/租户ID|取数租户/],
+ ['templateBotId',/模板botID/], ['botId',/botID/], ['tenantId',/租户ID|取数租户|缺少目标租户|缺少租户名称/],
  ['needNote',/缺少制作需求/], ['brief',/流程与交付说明/], ['questions',/标准问清单|超过100字/], ['kb',/含title/], ['perKb',/每条生成数量/],
  ['prompt',/提示词或知识库依据/], ['callSource',/通话来源|fetch或upload/], ['days',/取数天数/], ['table',/呼入或外呼/],
  ['scene',/缺少业务场景/], ['mode',/是否外呼|是否已有通话/], ['requirementBrief',/优化目标/], ['minDuration',/最短通话秒数/], ['kind',/创建类型/], ['name',/缺少名称/], ['sceneId',/场景ID|目标场景/], ['question',/问句或正则/],
@@ -91,7 +91,7 @@ export function explainGaps(plan, order = {}) {
     action='上传并关联两份表格：通话统计、知识库命中统计。';example='例如：通话记录.xlsx和知识库命中.xlsx。'
    }
   }
-  const baseField = !op ? field : /缺少/.test(message) ? ({tenantId:'tenant_id',botId:'bot_id',tenantName:order.tenant_name?'tenant_name':'tenant_id'})[field] : undefined
+  const baseField = !op ? field : /缺少/.test(message) ? ({tenantId:'tenant_id',botId:'bot_id',tenantName:'tenant_id'})[field] : undefined
   const target = owner==='submitter' && field ? baseField ? `gd-base-${baseField}` : op ? `gd-${op.id}-${field}` : `gd-base-${field}` : ''
   if(owner==='submitter'&&baseField){const tip=tips[({tenant_id:'tenantId',bot_id:'botId',tenant_name:'tenantName'})[baseField]||baseField];if(tip){title=`${tip[0]}需要补充（填写一次即可带入各操作）`;action=tip[1];example=tip[2];}}
   const issue={owner,opId:op?.id||'',field:field||'',title,reason,action,example,target}

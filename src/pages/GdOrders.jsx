@@ -198,6 +198,7 @@ export default function GdOrders() {
                   </span>
                 </div>
                 }
+                {sel.call_direction && <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">通话方向</span><span>{sel.call_direction==='inbound'?'呼入（用户打进来）':'呼出（机器人主动拨打）'}</span></div>}
                 {sel.tenant_id && <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">租户id</span><span className="font-mono text-xs">{sel.tenant_id}</span></div>}
                 {sel.bot_id && <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">botid</span><span className="font-mono text-xs">{sel.bot_id}</span></div>}
                 {sel.period && <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">周期</span><span>{sel.period}</span></div>}

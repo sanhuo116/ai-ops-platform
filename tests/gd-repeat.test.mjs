@@ -17,14 +17,14 @@ test('复制模板只包含可编辑输入，清理过期日期；缺失和越�
   const uploads = path.join(root, 'uploads'); fs.mkdirSync(uploads);
   fs.writeFileSync(path.join(uploads, 'ok'), '材料'); fs.writeFileSync(path.join(root, 'outside'), '不可复制');
   fs.symlinkSync(path.join(root, 'outside'), path.join(uploads, 'link'));
-  const order = { id: 'old', type: '话术制作', remarks: '保留备注', due_date: '2026-12-01', submitter: '旧用户', notification: { messageId: 'old' }, auto_task: { taskId: 'old' }, workflow: { jobs: ['old'] }, attachments: [
+  const order = { id: 'old', type: '话术巡检', call_direction:'inbound', tenant_name:'旧租户名', remarks: '保留备注', due_date: '2026-12-01', submitter: '旧用户', notification: { messageId: 'old' }, auto_task: { taskId: 'old' }, workflow: { jobs: ['old'] }, attachments: [
     { name: '资料.txt', path: path.join(uploads, 'ok'), size: 6 },
     { name: '丢失.txt', path: path.join(uploads, 'missing'), size: 1 },
     { name: '越界.txt', path: path.join(uploads, 'link'), size: 1 },
   ] };
   try {
     const t = repeatTemplate(order, uploads, '2026-12-12');
-    assert.equal(t.fields.due_date, ''); assert.equal(t.expiredDueDate, '2026-12-01'); assert.equal(t.fields.remarks, '保留备注');
+    assert.equal(t.fields.due_date, ''); assert.equal(t.expiredDueDate, '2026-12-01'); assert.equal(t.fields.remarks, '保留备注'); assert.equal(t.fields.call_direction,'inbound'); assert.equal(t.fields.tenant_name,undefined);
     assert.equal(t.fields.submitter, undefined); assert.equal(t.workflow, undefined); assert.equal(t.auto_task, undefined);
     assert.deepEqual(t.attachments.map(a => a.available), [true, false, false]); assert.doesNotMatch(JSON.stringify(t), new RegExp(root));
     const fields = { source_order_id: 'old', source_attachment_indices: '[0]', source_attachment_version: t.attachmentVersion };
@@ -108,14 +108,14 @@ test('旧工单库迁移后保留原单，新单复制来源在重启后仍可�
     const scripts = [
       `import {createGdOrder,db} from './server/store.mjs';
        createGdOrder('old',{type:'话术巡检',receiver:'吉米',submitter:'原用户',title:'原单',status:'done',attachments:[]});
-       db.exec('ALTER TABLE gd_orders DROP COLUMN source_order_id'); db.close();`,
+       db.exec('ALTER TABLE gd_orders DROP COLUMN source_order_id'); db.exec('ALTER TABLE gd_orders DROP COLUMN call_direction'); db.close();`,
       `import assert from 'node:assert/strict';import {createGdOrder,getGdOrder,db} from './server/store.mjs';
        assert.equal(getGdOrder('old').title,'原单'); assert.equal(getGdOrder('old').status,'done');
        assert.equal(getGdOrder('old').source_order_id,null);
-       createGdOrder('new',{type:'话术巡检',receiver:'吉米',submitter:'新用户',title:'新单',status:'analyzing',source_order_id:'old',attachments:[]});
+       createGdOrder('new',{type:'话术巡检',receiver:'吉米',submitter:'新用户',title:'新单',status:'analyzing',source_order_id:'old',call_direction:'inbound',attachments:[]});
        db.close();`,
       `import assert from 'node:assert/strict';import {getGdOrder,db} from './server/store.mjs';
-       assert.equal(getGdOrder('new').source_order_id,'old');assert.equal(getGdOrder('new').submitter,'新用户');
+       assert.equal(getGdOrder('new').source_order_id,'old');assert.equal(getGdOrder('new').call_direction,'inbound');assert.equal(getGdOrder('new').submitter,'新用户');
        assert.equal(getGdOrder('old').status,'done');db.close();`,
     ];
     for (const script of scripts) {

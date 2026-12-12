@@ -12,7 +12,7 @@ const order={id:'example',receiver:'三火',due_date:'2026-12-10',type:'话术�
 
 test('分析兼容中文操作名和模块名，建议不再被静默丢弃，保留依赖与新bot引用',()=>{
  const plan=normalizePlan({summary:'制作后优化',operations:[{id:'demo',kind:'prompt制作',params:{}},{id:'improve',kind:'Agent自动优化',selected:false,dependsOn:['demo'],params:{botId:'@demo.botId',mode:'draft'}}]},order);
- assert.equal(plan.operations.length,2);assert.equal(plan.operations[0].kind,'prompt');assert.equal(plan.operations[0].selected,true);assert.equal(plan.operations[0].params.tenantName,order.tenant_name);assert.equal(plan.operations[0].params.materialFiles,'0');assert.equal(plan.operations[1].selected,false);assert.deepEqual(plan.operations[1].dependsOn,['op1']);assert.equal(plan.operations[1].params.botId,'@op1.botId');
+ assert.equal(plan.operations.length,2);assert.equal(plan.operations[0].kind,'prompt');assert.equal(plan.operations[0].selected,true);assert.equal(plan.operations[0].params.tenantId,order.tenant_id);assert.equal(plan.operations[0].params.materialFiles,'0');assert.equal(plan.operations[1].selected,false);assert.deepEqual(plan.operations[1].dependsOn,['op1']);assert.equal(plan.operations[1].params.botId,'@op1.botId');
  for(const operations of [[],[{kind:'未知能力'}],[{kind:'prompt',selected:'false'}],[{kind:'prompt',id:'dup'},{kind:'kw',id:'dup'}]])assert.throws(()=>normalizePlan({operations},order),/重新分析/);
 });
 test('大型材料仍显示建议操作，但生成器容量和解析问题提前列入待补充项',()=>{

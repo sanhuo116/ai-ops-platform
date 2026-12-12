@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
-export const GD_INPUT_FIELDS = ['type','media','version','engine','receiver','requirements','tenant_id','tenant_name','bot_id','period','due_date','title','remarks'];
+export const GD_INPUT_FIELDS = ['type','media','version','engine','receiver','requirements','tenant_id','call_direction','bot_id','period','due_date','title','remarks'];
 const fail = (message, status = 400) => { throw Object.assign(Error(message), { status }); };
 const safeName = name => path.basename(String(name || '需求材料')).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120) || '需求材料';
 

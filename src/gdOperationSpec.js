@@ -7,11 +7,11 @@ const source = f('callSource', '通话来源', 'select', ['fetch', 'upload'])
 const calls = f('callFile', '通话记录', 'file')
 const direction = f('table', '通话方向', 'select', ['outbound', 'inbound'])
 export const GD_OPERATIONS = {
-  prompt: { label: 'prompt制作', module: 'Agent-demo生成', fields: [f('tenantName', '目标租户名称或ID'), f('needNote', '制作需求及业务规则', 'textarea'), f('materialFiles', '需求资料（可多选）'), f('templateBotId', '模板botID（默认6411520）')] },
+  prompt: { label: 'prompt制作', module: 'Agent-demo生成', fields: [tenant, f('needNote', '制作需求及业务规则', 'textarea'), f('materialFiles', '需求资料（可多选）'), f('templateBotId', '模板botID（默认6411520）')] },
   flow: { label: '规则版话术流程制作', module: '人工制作', manual: true, fields: [f('brief', '节点、分支、转接与交付要求', 'textarea')] },
   kw: { label: '规则版知识库制作', module: '批量关键词生成', fields: [f('questions', '标准问清单（每行一条；答案编写与导入由接收人审核）', 'textarea')] },
   xs: { label: '相似问版知识库制作', module: '批量相似问生成', fields: [tenant, bot, f('scene', '场景', 'select', ['wenlv','ranqi','yiyuan','shebao','fanzha','yibao','xinfang','yunyingshang','yinhang','other']), f('perKb', '每条生成数量', 'number'), f('kb', '知识库条目', 'textarea')] },
-  xj: { label: '巡检报告产出', module: '巡检报告中心', fields: [f('tenantName', '租户名称'), f('templateId', '模板', 'select', ['saas-general','text-project','hangzhou-shebao','yuhang-shebao']), f('periodStart', '报告开始日期', 'date'), f('periodEnd', '报告结束日期', 'date'), direction, bot, tenant, f('reportFiles', '报告材料（按选择顺序）'), f('metricsJson', '指标JSON', 'textarea'), f('remarks', '报告要求', 'textarea')] },
+  xj: { label: '巡检报告产出', module: '巡检报告中心', fields: [f('templateId', '模板', 'select', ['saas-general','text-project','hangzhou-shebao','yuhang-shebao']), f('periodStart', '报告开始日期', 'date'), f('periodEnd', '报告结束日期', 'date'), direction, bot, tenant, f('reportFiles', '报告材料（按选择顺序）'), f('metricsJson', '指标JSON', 'textarea'), f('remarks', '报告要求', 'textarea')] },
   zj: { label: 'prompt质检', module: 'Agent质检', fields: [bot, tenant, f('prompt', '提示词全文（或选择知识库附件）', 'textarea'), f('kbFile', '质检依据知识库', 'file'), source, days, direction, calls, f('customRules', '自定义质检规则', 'textarea')] },
   ao: { label: 'agent优化', module: 'Agent自动优化', fields: [bot, f('mode', '是否已有通话', 'select', ['called','draft']), direction, days, f('periodStart','取数开始日期（指定周期优先）','date'), f('periodEnd','取数结束日期','date'), tenant, f('requirementBrief', '优化目标与验收标准', 'textarea'), f('materialFiles', '需求资料（可多选）')] },
   saas: { label: 'saas规则版话术优化', module: 'SaaS规则版话术优化', fields: [bot, tenant, source, days, direction, f('minDuration', '最短通话秒数（0不限制）', 'number'), calls] },
@@ -93,12 +93,13 @@ export function operationDefaults(kind, order = {}) {
   const text = [order.requirements, order.remarks].filter(v => !empty(v)).join('\n备注：')
   const [periodStart, periodEnd] = orderPeriodDates(order.period)
   const candidate = { tenantId: order.tenant_id, botId: order.bot_id,
-    tenantName: order.tenant_name || order.tenant_id, periodStart, periodEnd,
+    periodStart, periodEnd,
     needNote: text, brief: text, requirementBrief: text, remarks: text }
   const near = text.match(/(?:最近|近)\s*(\d+)\s*天/)
   if (near && +near[1] >= 1 && +near[1] <= 366) candidate.days = +near[1]
   const inbound = /呼入|来电/.test(text), outbound = /外呼|呼出/.test(text)
-  if (inbound !== outbound) candidate.table = inbound ? 'inbound' : 'outbound'
+  if (['inbound','outbound'].includes(order.call_direction)) candidate.table = order.call_direction
+  else if (inbound !== outbound) candidate.table = inbound ? 'inbound' : 'outbound'
   if (/未(?:外呼|呼出|呼入|产生通话)|尚未(?:外呼|呼出|呼入)/.test(text)) candidate.mode = 'draft'
   else if (/已(?:经)?(?:外呼|呼出|呼入)|已有通话/.test(text)) candidate.mode = 'called'
   if (kind === 'xj') {

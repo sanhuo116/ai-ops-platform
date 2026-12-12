@@ -4,7 +4,7 @@ import {normalizePlan,validatePlan} from '../server/gdplan.mjs';
 const order={type:'话术巡检',media:'语音',version:'saas',engine:'agent',receiver:'三火',due_date:'2026-12-09',tenant_id:'279220',bot_id:'6090720',period:'2026-12-6至2026-12-9',requirements:'巡检近3天通话，出一个巡检报告',remarks:'保留问题明细',attachments:[]};
 test('截图工单新增报告操作自动带入租户、实际日期、适配模板和全部需求备注',()=>{
  const op=inheritOperation({id:'report',kind:'xj',selected:true,params:{}},order);
- assert.equal(op.params.tenantId,'279220');assert.equal(op.params.tenantName,'279220');assert.equal(op.params.templateId,'saas-general');assert.equal(op.params.periodStart,'2026-12-06');assert.equal(op.params.periodEnd,'2026-12-09');assert.match(op.params.remarks,/巡检近3天/);assert.match(op.params.remarks,/保留问题明细/);assert.equal(op.params.periodYm,undefined);
+ assert.equal(op.params.tenantId,'279220');assert.equal(op.params.tenantName,undefined);assert.equal(op.params.templateId,'saas-general');assert.equal(op.params.periodStart,'2026-12-06');assert.equal(op.params.periodEnd,'2026-12-09');assert.match(op.params.remarks,/巡检近3天/);assert.match(op.params.remarks,/保留问题明细/);assert.equal(op.params.periodYm,undefined);
  const gaps=validatePlan(order,{operations:[op]});assert.ok(!gaps.some(g=>/缺少租户|缺少开始|缺少结束|缺少报告模板/.test(g)));assert.deepEqual(gaps,['巡检报告产出：缺少呼入或外呼']);
 });
 test('自动分析与手工添加使用同一映射；不覆盖自填参数、0、附件0及上游bot引用',()=>{
