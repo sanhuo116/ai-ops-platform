@@ -1,5 +1,5 @@
 import React from 'react'
-import { GD_CALL_DIRECTIONS, requiresGdDirection } from '../gdOrderInput.js'
+import { GD_CALL_DIRECTIONS, requiresGdDirection, requiresGdBot } from '../gdOrderInput.js'
 
 const inputClass = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm mono focus:outline-none focus:ring-2 focus:ring-primary/30'
 export function GdCallDirection({type,value,onChange}) {
@@ -13,13 +13,13 @@ export function GdCallDirection({type,value,onChange}) {
     </div>
   </fieldset>
 }
-export function GdTenantBotFields({tenantId,botId,onTenantChange,onBotChange}) {
+export function GdTenantBotFields({type,tenantId,botId,onTenantChange,onBotChange}) {
   return <>
     <label className="block space-y-1.5 text-sm font-medium">租户ID <span className="text-destructive">*</span><span className="text-xs font-normal text-muted-foreground">（关联租户的唯一标识，请填写数字编号）</span>
       <input name="tenant_id" aria-label="租户ID" value={tenantId} inputMode="numeric" required onChange={e=>onTenantChange(e.target.value)} placeholder="例如 67966" className={inputClass}/>
     </label>
-    <label className="block space-y-1.5 text-sm font-medium">Bot ID <span className="text-destructive">*</span><span className="text-xs font-normal text-muted-foreground">（填写该租户下需要处理的机器人编号）</span>
+    {requiresGdBot(type) && <label className="block space-y-1.5 text-sm font-medium">Bot ID <span className="text-destructive">*</span><span className="text-xs font-normal text-muted-foreground">（填写该租户下需要处理的机器人编号）</span>
       <input name="bot_id" aria-label="Bot ID" value={botId} inputMode="numeric" required onChange={e=>onBotChange(e.target.value)} placeholder="例如 6090720" className={inputClass}/>
-    </label>
+    </label>}
   </>
 }

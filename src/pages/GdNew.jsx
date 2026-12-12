@@ -7,7 +7,7 @@ import { GdCallDirection, GdTenantBotFields } from '../components/GdOrderSelecto
 import { useSearchParams } from 'react-router-dom'
 import { Loader2, CheckCircle2, AlertCircle, Play, Upload, X, FileText, Mic } from 'lucide-react'
 
-// 三类工单均以租户ID关联租户、必填Bot ID；巡检与优化显式选择通话方向。
+// 三类工单均以租户ID关联租户；制作无需现有Bot，巡检与优化需Bot及通话方向。
 
 const TYPES = ['话术制作', '话术巡检', '话术优化']
 
@@ -87,7 +87,7 @@ export default function GdNew() {
       if (needEngine && !version) throw new Error('请选择版本（saas 或私有化）')
       if (needEngine && !engine) throw new Error('请选择引擎（agent 或规则版）')
       if(!isMake){const r=readPeriod(period);validateDateRange(r.start,r.end)}
-      validateGdSelectors({type, tenant_id:tenantId, bot_id:botId, call_direction:callDirection})
+      validateGdSelectors({type, tenant_id:tenantId, bot_id:isMake ? '' : botId, call_direction:callDirection})
       const fd = new FormData()
       fd.append('title', title || [media, type].filter(Boolean).join('-'))
       if (requiresGdDirection(type)) fd.append('call_direction', callDirection)
@@ -98,7 +98,7 @@ export default function GdNew() {
       fd.append('receiver', receiver)
       fd.append('requirements', requirements)
       fd.append('tenant_id', tenantId)
-      fd.append('bot_id', botId)
+      if (!isMake) fd.append('bot_id', botId)
       fd.append('period', period ? formatPeriod(readPeriod(period)) : '')
       fd.append('due_date', dueDate)
       fd.append('remarks', remarks)
@@ -238,7 +238,7 @@ export default function GdNew() {
               )}
             </Field>
 
-            <GdTenantBotFields tenantId={tenantId} botId={botId} onTenantChange={setTenantId} onBotChange={setBotId}/>
+            <GdTenantBotFields type={type} tenantId={tenantId} botId={botId} onTenantChange={setTenantId} onBotChange={setBotId}/>
 
             {!isMake && (
               <div>

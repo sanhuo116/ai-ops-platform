@@ -7,12 +7,13 @@ import {normalizePlan,validatePlan} from '../server/gdplan.mjs';
 import {inheritPlan,operationDefaults} from '../src/gdOperationSpec.js';
 import {explainGaps} from '../src/gdGuidance.js';
 
-test('三类工单必须填数字租户ID与Bot，巡检优化方向显式选择，长编号无精度损失',()=>{
+test('制作无需已有Bot，巡检优化必填Bot及方向，三类租户长编号无精度损失',()=>{
  for(const type of ['话术制作','话术巡检','话术优化']){
   const o={type,tenant_id:'900719925474099333',bot_id:'6090720',call_direction:'inbound'};
   assert.doesNotThrow(()=>validateGdSelectors(o));
-  for(const key of ['tenant_id','bot_id'])for(const value of ['',undefined,'名称（67966）','0','1.2','-3','1e3','NaN'])assert.throws(()=>validateGdSelectors({...o,[key]:value}),/正整数编号/);
+  for(const key of (type==='话术制作'?['tenant_id']:['tenant_id','bot_id']))for(const value of ['',undefined,'名称（67966）','0','1.2','-3','1e3','NaN'])assert.throws(()=>validateGdSelectors({...o,[key]:value}),/正整数编号/);
   assert.doesNotThrow(()=>validateGdSelectors({...o,call_direction:'outbound'}));
+  if(type==='话术制作'){assert.doesNotThrow(()=>validateGdSelectors({...o,bot_id:''}));assert.doesNotThrow(()=>validateGdSelectors({...o,bot_id:undefined}));assert.throws(()=>validateGdSelectors({...o,bot_id:'错误编号'}),/正整数编号/);}
   if(type!=='话术制作')for(const value of ['',undefined,'both'])assert.throws(()=>validateGdSelectors({...o,call_direction:value}),/请选择通话方向/);
  }
 });
@@ -29,14 +30,14 @@ test('结构化租户、Bot和方向优先于模型和旧名称，报告质检�
  report.operations[0].params.table='inbound';assert.deepEqual(validatePlan(order,report),[]);
 });
 
-test('真实表单组件三类均显示必填ID且无租户名称，巡检优化显示两个无默认值的必选方向',async()=>{
+test('真实制作表单隐藏Bot，巡检优化保留必填Bot与两个必选方向',async()=>{
  const dir=fs.mkdtempSync(path.resolve('data/diagnostics/gd-selectors-ssr-'));
  try{
   execFileSync(path.resolve('node_modules/.bin/vite'),['build','--ssr','components/GdOrderSelectors.jsx','--outDir',dir],{stdio:'pipe'});
   const {GdCallDirection,GdTenantBotFields}=await import(pathToFileURL(path.join(dir,'GdOrderSelectors.js')));
   for(const type of ['话术制作','话术巡检','话术优化']){
-   const html=renderToStaticMarkup(React.createElement(React.Fragment,null,React.createElement(GdCallDirection,{type,value:'',onChange:()=>{}}),React.createElement(GdTenantBotFields,{tenantId:'67966',botId:'6090720',onTenantChange:()=>{},onBotChange:()=>{}})));
-   assert.match(html,/name="tenant_id"[^>]*required=""/);assert.match(html,/name="bot_id"[^>]*required=""/);assert.doesNotMatch(html,/租户名称|tenant_name|checked=""/);
+   const html=renderToStaticMarkup(React.createElement(React.Fragment,null,React.createElement(GdCallDirection,{type,value:'',onChange:()=>{}}),React.createElement(GdTenantBotFields,{type,tenantId:'67966',botId:'6090720',onTenantChange:()=>{},onBotChange:()=>{}})));
+   assert.match(html,/name="tenant_id"[^>]*required=""/);if(type==='话术制作')assert.doesNotMatch(html,/name="bot_id"|Bot ID/);else assert.match(html,/name="bot_id"[^>]*required=""/);assert.doesNotMatch(html,/租户名称|tenant_name|checked=""/);
    if(type==='话术制作')assert.doesNotMatch(html,/name="call_direction"/);
    else {assert.match(html,/required="" value="inbound"/);assert.match(html,/required="" value="outbound"/);assert.match(html,/呼入（用户打进来）/);assert.match(html,/呼出（机器人主动拨打）/);}
   }
