@@ -19,8 +19,8 @@ test('HTTP登录身份贯穿工单提交、补料、确认下发、接收人审�
   }
   if(type!=='话术制作')for(const call_direction of ['',undefined,'both','unknown']){const r=await fetcher('/api/gd/orders',owner,{...valid,type,call_direction});assert.equal(r.status,400);assert.match((await r.json()).error,/请选择通话方向/);}
   for(const call_direction of type==='话术制作'?['']:['inbound','outbound']){
-   const r=await fetcher('/api/gd/orders',owner,{...valid,type,call_direction,bot_id:type==='话术制作'?undefined:valid.bot_id});assert.equal(r.status,200);const created=(await r.json()).order;
-   assert.equal(created.tenant_id,'67966');assert.equal(created.bot_id,type==='话术制作'?'':'6090720');assert.equal(created.tenant_name,'');assert.equal(created.call_direction,call_direction);
+   const r=await fetcher('/api/gd/orders',owner,{...valid,type,call_direction,bot_id:type==='话术制作'||type==='话术巡检'&&call_direction==='outbound'?undefined:valid.bot_id});assert.equal(r.status,200);const created=(await r.json()).order;
+   assert.equal(created.tenant_id,'67966');assert.equal(created.bot_id,type==='话术制作'||type==='话术巡检'&&call_direction==='outbound'?'':'6090720');assert.equal(created.tenant_name,'');assert.equal(created.call_direction,call_direction);
   }
  }
  assert.equal((await fetcher('/api/gd/orders',owner,{type:'话术制作',requirements:'缺少版本引擎'})).status,400);let r=await fetcher('/api/gd/orders',owner,{type:'话术制作',version:'saas',engine:'规则版',receiver:'吉米',requirements:'知识库制作',tenant_id:'67966'});assert.equal(r.status,200);const id=(await r.json()).id;await new Promise(r=>setImmediate(r));await w.tick();let o=w.get(id);assert.equal(o.status,'needs_info');assert.equal((await fetcher(`/api/gd/orders/${id}/confirm`,receiver,{revision:1})).status,403);assert.equal((await fetcher(`/api/gd/orders/${id}/confirm`,owner,{revision:1})).status,400);

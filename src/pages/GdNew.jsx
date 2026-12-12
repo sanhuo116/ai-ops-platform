@@ -2,12 +2,12 @@ import { PeriodPicker } from '../components/DateRangePicker.jsx'
 import { readPeriod, formatPeriod, validateDateRange } from '../dateRange.js'
 import { apiFetch, appPath } from '../platform.js'
 import React, { useState, useRef, useEffect } from 'react'
-import { requiresGdDirection, validateGdSelectors } from '../gdOrderInput.js'
+import { requiresGdDirection, requiresGdBot, validateGdSelectors } from '../gdOrderInput.js'
 import { GdCallDirection, GdTenantBotFields } from '../components/GdOrderSelectors.jsx'
 import { useSearchParams } from 'react-router-dom'
 import { Loader2, CheckCircle2, AlertCircle, Play, Upload, X, FileText, Mic } from 'lucide-react'
 
-// 三类工单均以租户ID关联租户；制作无需现有Bot，巡检与优化需Bot及通话方向。
+// 三类工单均以租户ID关联租户；制作与呼出巡检无需现有Bot；呼入巡检、优化需Bot，巡检优化需通话方向。
 
 const TYPES = ['话术制作', '话术巡检', '话术优化']
 
@@ -77,6 +77,7 @@ export default function GdNew() {
   }, [copyFrom])
 
   const isMake = type === '话术制作'
+  const needBot = requiresGdBot(type,callDirection)
   const isVoice = media === '语音'
   const needEngine = isMake || isVoice
 
@@ -87,7 +88,7 @@ export default function GdNew() {
       if (needEngine && !version) throw new Error('请选择版本（saas 或私有化）')
       if (needEngine && !engine) throw new Error('请选择引擎（agent 或规则版）')
       if(!isMake){const r=readPeriod(period);validateDateRange(r.start,r.end)}
-      validateGdSelectors({type, tenant_id:tenantId, bot_id:isMake ? '' : botId, call_direction:callDirection})
+      validateGdSelectors({type, tenant_id:tenantId, bot_id:needBot ? botId : '', call_direction:callDirection})
       const fd = new FormData()
       fd.append('title', title || [media, type].filter(Boolean).join('-'))
       if (requiresGdDirection(type)) fd.append('call_direction', callDirection)
@@ -98,7 +99,7 @@ export default function GdNew() {
       fd.append('receiver', receiver)
       fd.append('requirements', requirements)
       fd.append('tenant_id', tenantId)
-      if (!isMake) fd.append('bot_id', botId)
+      if (needBot) fd.append('bot_id', botId)
       fd.append('period', period ? formatPeriod(readPeriod(period)) : '')
       fd.append('due_date', dueDate)
       fd.append('remarks', remarks)
@@ -238,7 +239,7 @@ export default function GdNew() {
               )}
             </Field>
 
-            <GdTenantBotFields type={type} tenantId={tenantId} botId={botId} onTenantChange={setTenantId} onBotChange={setBotId}/>
+            <GdTenantBotFields type={type} callDirection={callDirection} tenantId={tenantId} botId={botId} onTenantChange={setTenantId} onBotChange={setBotId}/>
 
             {!isMake && (
               <div>
