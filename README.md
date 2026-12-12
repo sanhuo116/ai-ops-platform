@@ -266,6 +266,8 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/cc.indata.spagent
 
 通过 cc-connect 发布时，按 `AGENTS.md` 使用 `/Users/liupeng/.cc-connect/ai-ops-restart` 完成重启。
 
+工单库的列表、详情及提交成功页均提供“再来一单”，所有状态和历史工单均可使用。先打开可编辑的新单表单，带入需求、租户、Bot、接收人、周期、备注及可用需求附件；附件可取消继承并追加上传，原交付日期已过期时需重选。点击入口不创建工单，提交后由当前登录人重新分析、确认下发，附件独立保存，详情可追溯原单；不复用原单执行、交付或通知状态。原附件不可用时显示文件名并提示重新上传，编辑期间原附件清单变更则要求重新核对。回归：`node --test tests/gd-repeat.test.mjs`。
+
 工单提交中，话术制作也必须选择版本（saas / 私有化）和引擎（agent / 规则版），文本与语音形态均显示这两项；前后端同步校验并保存至工单。
 
 Agent-demo 生成及工单 prompt 制作接受租户名称、纯ID和“名称（ID）”（支持中英文括号）。有ID时只按ID确定目标，名称仅用于缩小查询范围，避免把括号中的编号当作名称一起搜索。登录/权限异常、接口异常、重名和分页未完成分别提示，不误报租户不存在。回归：`node --test tests/demo-tenant.test.mjs`。

@@ -433,7 +433,7 @@ if (!db.prepare('PRAGMA table_info(gd_orders)').all().some(c => c.name === 'noti
   db.exec('ALTER TABLE gd_orders ADD COLUMN notification TEXT');
 }
 
-for (const col of ['title', 'tenant_name', 'remarks']) {
+for (const col of ['title', 'tenant_name', 'remarks', 'source_order_id']) {
   if (!db.prepare('PRAGMA table_info(gd_orders)').all().some(c => c.name === col)) db.exec(`ALTER TABLE gd_orders ADD COLUMN ${col} TEXT`);
 }
 
@@ -446,11 +446,11 @@ export function createGdOrder(id, fields) {
       ser(fields.requirements), ser(fields.attachments ?? '[]'), ser(fields.tenant_id), ser(fields.bot_id),
       ser(fields.period), ser(fields.due_date), ser(fields.auto_task), fields.status || 'submitted',
       ser(fields.status_detail), ser(fields.submitter), now, now);
-  return updateGdOrder(id, {title: fields.title || '', tenant_name: fields.tenant_name || '', remarks: fields.remarks || ''});
+  return updateGdOrder(id, {title: fields.title || '', tenant_name: fields.tenant_name || '', remarks: fields.remarks || '', source_order_id: fields.source_order_id || ''});
 }
 
 export function updateGdOrder(id, patch) {
-  const allowed = ['title','tenant_name','remarks','type','media','version','engine','receiver','requirements','attachments','tenant_id','bot_id','period','due_date','auto_task','status','status_detail','notification'];
+  const allowed = ['source_order_id','title','tenant_name','remarks','type','media','version','engine','receiver','requirements','attachments','tenant_id','bot_id','period','due_date','auto_task','status','status_detail','notification'];
   const sets = [], vals = [];
   for (const k of allowed) {
     if (patch[k] !== undefined) { sets.push(`${k}=?`); vals.push(typeof patch[k] === 'object' ? JSON.stringify(patch[k]) : patch[k]); }

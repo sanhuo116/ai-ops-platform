@@ -1,5 +1,6 @@
 import fs from 'node:fs';import path from 'node:path';import {randomUUID} from 'node:crypto';
 import {GD_OPERATIONS} from './gdplan.mjs';
+import {GD_INPUT_FIELDS,repeatTemplate,repeatAttachments,saveOrderAttachments} from './gdrepeat.mjs';
 export function registerGdWorkflowRoutes(route,workflow,{ok,parseMultipartAll,createOrder,getOrder,listOrders,updateOrder,uploadDir}){
  const wrap=fn=>async(...args)=>{try{return ok(await fn(...args));}catch(e){return{__json:true,code:e.status||400,data:{error:e.message}};}};
  const w=id=>{const o=workflow.get(id);if(!o?.workflow)throw Error('该工单尚无需求确认流程');return o;};
@@ -20,6 +21,7 @@ export function registerGdWorkflowRoutes(route,workflow,{ok,parseMultipartAll,cr
   const f=workflow.deliveryFile(m[1],m[2]);if(!f||!fs.existsSync(f.path))return {__json:true,code:404,data:{error:'交付文件不存在'}};
   res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`,'X-Content-Type-Options':'nosniff'});fs.createReadStream(f.path).pipe(res);
  });
+ route('GET',/^\/api\/gd\/orders\/([\w-]+)\/repeat-template$/,wrap(m=>repeatTemplate(getOrder(m[1]),uploadDir)));
  route('POST',/^\/api\/gd\/orders$/,wrap(async(m,body,q,req,headers)=>{
   const bm=(headers['content-type']||'').match(/boundary=([^;]+)/);let fields=body||{},files=[];
   if(bm){const p=await parseMultipartAll(req,bm[1]);fields=p.fields;files=p.files;}
@@ -28,14 +30,16 @@ export function registerGdWorkflowRoutes(route,workflow,{ok,parseMultipartAll,cr
    if(!['saas','私有化'].includes(fields.version))throw Error('请选择版本（saas 或私有化）');
    if(!['agent','规则版'].includes(fields.engine))throw Error('请选择引擎（agent 或规则版）');
   }
-  if(!String(fields.requirements||'').trim()&&!files.length)throw Error('请描述需求或提供需求材料');
   if(!req.user?.id)throw Error('登录身份不完整，请重新登录');
-  if(files.length>20||files.some(f=>f.content.length>200*1024*1024))throw Error('最多20个附件，单文件不超过200MB');
-  const id=`gd${Date.now().toString(36)}${randomUUID().slice(0,6)}`,dir=path.join(uploadDir,id);fs.mkdirSync(dir,{recursive:true});
-  const attachments=files.map((f,i)=>{const name=path.basename(f.name).replace(/[\\/:*?"<>|]/g,'_').slice(0,120);const dest=path.join(dir,`${i}_${name}`);fs.writeFileSync(dest,f.content);return{name,path:dest,size:f.content.length};});
-  const order={attachments,submitter:req.user.name,status:'analyzing'};
-  for(const k of ['type','media','version','engine','receiver','requirements','tenant_id','tenant_name','bot_id','period','due_date','title','remarks'])order[k]=String(fields[k]||'').trim();
-  createOrder(id,order);const o=await workflow.init(id,req.user);return{id,order:o};
+  const inherited=repeatAttachments(fields,getOrder,uploadDir);
+  if(!String(fields.requirements||'').trim()&&!files.length&&!inherited.files.length)throw Error('请描述需求或提供需求材料');
+  if(files.length+inherited.files.length>20||files.some(f=>f.content.length>200*1024*1024))throw Error('最多20个附件，单文件不超过200MB');
+  const id=`gd${Date.now().toString(36)}${randomUUID().slice(0,6)}`,dir=path.join(uploadDir,id);
+  const attachments=saveOrderAttachments(dir,inherited.files,files);
+  const order={attachments,submitter:req.user.name,status:'analyzing',source_order_id:inherited.sourceOrderId};
+  for(const k of GD_INPUT_FIELDS)order[k]=String(fields[k]||'').trim();
+  try{createOrder(id,order);const o=await workflow.init(id,req.user);return{id,order:o};}
+  catch(e){if(!getOrder(id))fs.rmSync(dir,{recursive:true,force:true});throw e;}
  }));
  route('GET',/^\/api\/gd\/orders$/,wrap((_m,_b,q)=>listOrders({limit:q.get('limit')||500}).map(o=>{const d=workflow.deliverables(o.id);return{...workflow.get(o.id),deliverySummary:{total:d.total,directUrl:d.directUrl,completedJobs:d.completedJobs}};})));
  route('GET',/^\/api\/gd\/orders\/([\w-]+)$/,wrap(m=>workflow.get(m[1])||(()=>{throw Error('工单不存在');})()));

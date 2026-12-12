@@ -1,7 +1,7 @@
 import GdDeliverables, { GdManualDelivery, deliveryHref } from '../components/GdDeliverables.jsx'
 import { apiFetch, appPath } from '../platform.js'
 import React, { useEffect, useState } from 'react'
-import { RefreshCw, Inbox, Clock, Loader2, CheckCircle2, XCircle, Download, Send } from 'lucide-react'
+import { RefreshCw, Inbox, Clock, Loader2, CheckCircle2, XCircle, Download, Send, Copy } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import GdWorkflow from '../components/GdWorkflow.jsx'
 import { GD_STATUS_LABELS } from '../gdOperationSpec.js'
@@ -111,7 +111,7 @@ export default function GdOrders() {
       <div className="page-header">
         <div className="eyebrow">Work Orders</div>
         <h1>工单库</h1>
-        <p className="sub">查看工单、制作进度与交付要求；点击工单编号查看详情，附件可直接下载</p>
+        <p className="sub">查看工单、制作进度与交付要求；点击工单编号查看详情；所有工单均可“再来一单”，复制修改后重新提交</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -133,14 +133,14 @@ export default function GdOrders() {
           <caption className="sr-only">工单库</caption>
           <thead className="bg-secondary/50 text-muted-foreground">
             <tr>
-              {['工单编号', '创建人', '工单提交时间', '工单类型', '工单制作人', '工单状态', '租户id', '期望完成日期', '需求附件', '具体话术需求', '交付物'].map(label => (
+              {['工单编号', '创建人', '工单提交时间', '工单类型', '工单制作人', '工单状态', '租户id', '期望完成日期', '需求附件', '具体话术需求', '交付物', '操作'].map(label => (
                 <th key={label} scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{label}</th>
               ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {loading && <tr><td colSpan={11} className="p-8 text-center text-muted-foreground">加载中…</td></tr>}
-            {!loading && !shown.length && <tr><td colSpan={11} className="p-8 text-center text-muted-foreground">暂无工单</td></tr>}
+            {loading && <tr><td colSpan={12} className="p-8 text-center text-muted-foreground">加载中…</td></tr>}
+            {!loading && !shown.length && <tr><td colSpan={12} className="p-8 text-center text-muted-foreground">暂无工单</td></tr>}
             {!loading && shown.map(o => (
               <tr key={o.id} className="align-top hover:bg-secondary/30 transition">
                 <td className="px-4 py-4">
@@ -165,6 +165,7 @@ export default function GdOrders() {
                 </td>
                 <td className="px-4 py-4 min-w-64 max-w-96 whitespace-pre-wrap break-words">{o.requirements || '—'}</td>
                 <td className="px-4 py-4 whitespace-nowrap">{o.deliverySummary?.directUrl?<a className="text-primary underline text-xs" href={deliveryHref(o.deliverySummary.directUrl)}>查看交付物 →</a>:<button className="text-primary underline text-xs" onClick={()=>{setSel(o);setDeliveryFocus(o.id);setNotice('')}}>{o.deliverySummary?.total?`查看交付集合（${o.deliverySummary.total}）`:'查看交付进度'}</button>}</td>
+                <td className="px-4 py-4 whitespace-nowrap"><a href={appPath(`/gd/new?copyFrom=${o.id}`)} className="inline-flex items-center gap-1 text-primary text-xs hover:underline" aria-label={`复制工单 ${o.id} 再来一单`}><Copy size={12}/>再来一单</a></td>
               </tr>
             ))}
           </tbody>
@@ -178,7 +179,8 @@ export default function GdOrders() {
               <div className="flex items-center gap-3">
                 <h2 className="text-lg font-semibold font-mono">{sel.id}</h2>
                 <StatusBadge s={gdOrderStatus(sel, now)} />
-                <button onClick={() => setSel(null)} className="ml-auto text-muted-foreground hover:text-foreground text-sm">关闭</button>
+                <a href={appPath(`/gd/new?copyFrom=${sel.id}`)} className="ml-auto inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-primary text-sm whitespace-nowrap"><Copy size={14}/>再来一单</a>
+                <button onClick={() => setSel(null)} className="text-muted-foreground hover:text-foreground text-sm">关闭</button>
               </div>
               <div className="card p-4 space-y-1.5 text-sm">
                 <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">类型</span><span>{sel.type}</span></div>
@@ -232,6 +234,7 @@ export default function GdOrders() {
                   <span className="text-muted-foreground w-24 shrink-0">创建人</span><span>{sel.submitter && sel.submitter !== '（未登录）' ? sel.submitter : '未记录'}</span>
                   <span className="ml-auto text-xs text-muted-foreground">{gdCreatedAt(sel.created_at)}</span>
                 </div>
+                {sel.source_order_id && <div className="flex gap-2"><span className="text-muted-foreground w-24 shrink-0">复制自工单</span><a className="text-primary underline break-all" href={appPath(`/gd/orders?order=${sel.source_order_id}`)}>{sel.source_order_id}</a></div>}
                 {sel.status_detail && (
                   <div className="flex gap-2">
                     <span className="text-muted-foreground w-24 shrink-0">状态说明</span><span className="flex-1 text-xs">{sel.status_detail}</span>
