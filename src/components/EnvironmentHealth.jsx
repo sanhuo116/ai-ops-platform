@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { apiFetch, appPath } from '../platform.js'
 
-const labels = { skills: '技能包', python: 'Python 依赖', dlc: 'DLC 凭据', llm: 'LLM 凭据', planet: '星球会话', cdp: '浏览器工作进程', reviewEngine: 'Agent 质检规则引擎' }
+const labels = { skills: '技能包', python: 'Python 依赖', dlc: 'DLC 凭据', llm: 'LLM 凭据', planet: '星球会话', cdp: '浏览器工作进程', reviewEngine: 'Agent 质检规则引擎', pdf: 'Word/PDF 转换器' }
 
 function useHealth() {
   const [data, setData] = useState(null)
@@ -41,6 +41,7 @@ export default function EnvironmentHealth() {
     { name: 'LLM 凭据', ...data.llm },
     { name: '星球会话', ...data.planet },
     { name: '浏览器工作进程', ...data.cdp },
+    { name: 'Word/PDF 转换器', ...data.pdf },
   ] : []
   return <div className="p-6 lg:p-8 max-w-5xl mx-auto space-y-5">
     <div className="page-header flex items-start justify-between gap-3">

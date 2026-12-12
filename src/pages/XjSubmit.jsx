@@ -48,6 +48,7 @@ export default function XjSubmit() {
     if (!tpl || tpl.scene !== scene) return setError('请选择巡检场景和模板')
     if (!start || !end || start > end) return setError('请选择正确的报告起止日期')
     if (voice && source === 'auto' && !/^[1-9]\d*$/.test(tenantId.trim())) return setError('请填写数字租户ID，例如 67966')
+    if (scene === 'inbound' && !botId.trim()) return setError('请填写Bot ID，用于读取提示词和知识库')
     if (voice && botId && !/^[1-9]\d*$/.test(botId.trim())) return setError('Bot ID须为数字，例如 6090720')
     if (voice && source === 'upload' && !files.length) return setError('请上传一份通话记录（Excel或CSV）')
     if (!voice && !tenant.trim()) return setError('请填写客户或项目名称')
@@ -103,8 +104,8 @@ export default function XjSubmit() {
               {source === 'auto' && <label className="block text-sm font-medium">租户ID <span className="text-destructive">*</span>
                 <input required inputMode="numeric" pattern="[1-9][0-9]*" value={tenantId} onChange={e => setTenantId(e.target.value)} placeholder="例如 67966" className={inputClass} />
               </label>}
-              <label className="block text-sm font-medium">Bot ID（选填）
-                <input inputMode="numeric" pattern="[1-9][0-9]*" value={botId} onChange={e => setBotId(e.target.value)} placeholder="留空巡检整个租户" className={inputClass} />
+              <label className="block text-sm font-medium">Bot ID{scene === 'inbound' ? ' *' : '（选填）'}
+                <input required={scene === 'inbound'} inputMode="numeric" pattern="[1-9][0-9]*" value={botId} onChange={e => setBotId(e.target.value)} placeholder={scene === 'inbound' ? '例如 6090720' : '留空巡检整个租户'} className={inputClass} />
               </label>
             </div>
           </> : <>

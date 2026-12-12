@@ -16,6 +16,7 @@ import { checkPlanetSession, checkCdp, moduleReadiness } from './runtimehealth.m
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const REQUIRED_SKILLS = [
+  { name: 'inbound-inspection-report', role: '呼入全量语义巡检（含余杭），Word与PDF', need: ['scripts/extract.py','scripts/upload.py','scripts/review.mjs','scripts/refine.mjs','scripts/finalize.mjs','scripts/report.py'] },
   { name: 'qushu-xunjian', role: '巡检取数（腾讯云 DLC 呼入／外呼明细导出）', need: ['scripts/fetch_outbound.py', 'scripts/tencent_query.py'] },
   { name: 'saas-xunjian-tongyong', role: '语音呼入／外呼通用巡检报告（含余杭社保）', need: ['scripts/generate_report.py'] },
   { name: 'hangzhoushebao-report', role: '杭州社保数据分析报告', need: ['scripts/generate_hangzhoushebao_report.py'] },
@@ -108,6 +109,12 @@ export async function checkPlanet() {
   return checkPlanetSession();
 }
 
+export function checkPdfConverter() {
+  const candidates = [process.env.AIOPS_SOFFICE, path.join(os.homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/soffice'), (spawnSync('which', ['soffice'], {encoding:'utf8'}).stdout||'').trim()].filter(Boolean);
+  const executable = candidates.find(p => {try {fs.accessSync(p, fs.constants.X_OK); return true;}catch{return false;}});
+  return {ok:!!executable, executable:executable||null, detail:executable?'Word/PDF转换器可用':'请安装LibreOffice无头转换器并设置AIOPS_SOFFICE'};
+}
+
 // 全量自检
 export async function envCheck() {
   const skills = checkSkills();
@@ -116,6 +123,7 @@ export async function envCheck() {
   const dlc = checkDlcCredentials();
   const python = checkPython();
   const llm = getLlmStatus();
+  const pdf = checkPdfConverter();
   const skillsOk = skills.every(s => s.ok);
   const coreReady = skillsOk && seed.ok && python.ok;
   const reviewEngine = { ok: extraSkills.every(s => s.ok) };
@@ -129,14 +137,15 @@ export async function envCheck() {
     python,
     llm,
     cdp,
-    modules: moduleReadiness({ skillsOk, python, dlc, llm, planet, cdp, reviewEngine }),
+    pdf,
+    modules: moduleReadiness({ skillsOk, python, dlc, llm, planet, cdp, reviewEngine, pdf }),
     db: { platform: fs.existsSync(path.join(__dirname, '..', 'data', 'platform.db')) },
     summary: {
       skillsOk: skills.filter(s => s.ok).length, skillsTotal: skills.length,
       seedOk: seed.ok, dlcOk: dlc.ok, planetOk: planet.ok, pythonOk: python.ok,
       llmOk: llm.ok, cdpOk: cdp.ok, coreReady,
-      reviewEngineOk: reviewEngine.ok,
-      ready: coreReady && reviewEngine.ok && dlc.ok && llm.ok && planet.ok && cdp.ok,
+      reviewEngineOk: reviewEngine.ok, pdfOk: pdf.ok,
+      ready: coreReady && reviewEngine.ok && dlc.ok && llm.ok && planet.ok && cdp.ok && pdf.ok,
     },
   };
 }

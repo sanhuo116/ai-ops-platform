@@ -16,7 +16,7 @@ test('呼入与余杭统一执行契约，禁止外呼错配，工单继承正�
     assert.equal(reportDirection(id, ''), 'inbound')
     assert.equal(reportDirection(id, 'inbound'), 'inbound')
     assert.throws(() => reportDirection(id, 'outbound'), /仅支持呼入/)
-    assert.equal(XJ_TEMPLATES[id].skill, XJ_TEMPLATES['saas-general'].skill)
+    assert.equal(XJ_TEMPLATES[id].skill, 'inbound-inspection-report')
     assert.equal(XJ_TEMPLATES[id].inputs.kind, 'calls')
   }
   assert.throws(() => reportDirection('saas-general', ''), /请选择通话方向/)
@@ -50,7 +50,7 @@ test('巡检表单只展示当前场景所需字段，余杭属于呼入，页�
         assert.doesNotMatch(html, /Bot ID|自动取数|value="yuhang-shebao"/)
       } else {
         assert.match(html, /租户ID/)
-        assert.match(html, /Bot ID（选填）/)
+        assert.match(html, scene==='inbound'?/Bot ID \*/:/Bot ID（选填）/)
         assert.doesNotMatch(html, /指标数据（JSON）/)
         if (scene === 'inbound') assert.match(html, /value="yuhang-shebao"/)
         else assert.doesNotMatch(html, /value="yuhang-shebao"/)

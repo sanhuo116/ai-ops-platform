@@ -523,6 +523,7 @@ route('POST', /^\/api\/xj\/requests$/, async (m, _b, _q, req, headers) => {
   const def = TEMPLATE_EXEC[templateId];
   let direction;try{direction=reportDirection(templateId,payload.table);}catch(e){return bad(e.message);}
   if(payload.botId&&!/^\d+$/.test(String(payload.botId)))return bad('botID须为数字');
+  if(direction==='inbound'&&!/^[1-9]\d*$/.test(String(payload.botId||'')))return bad('呼入巡检请填写Bot ID，用于读取对应提示词和知识库，例如6090720');
   if (!tenant) return bad('租户名称必填');
   if (!def) return bad(`未知模板 ${templateId}`);
   let range;try{range=reportRange(payload.periodStart,payload.periodEnd,periodYm);}catch(e){return bad(e.message);}
@@ -648,7 +649,7 @@ route('GET', /^\/api\/xj\/requests\/([\w-]+)\/download$/, (m, _b, q, _req, _head
     : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   res.writeHead(200, {
     'Content-Type': ctype,
-    'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fname + ext)}`,
+    'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fname.toLowerCase().endsWith(ext) ? fname : fname + ext)}`,
   });
   fs.createReadStream(f).pipe(res);
 });

@@ -199,7 +199,7 @@ async function buildExecutorArgs(rec, exec, cfg, files, callFile, runDir) {
  *    2. 无上传文件时以取数 Excel 作为 --calls 输入
  *    3. 组装命令 → spawn 生成器 → 4. 校验产物 → 5. 落库
  */
-export async function runRequest(id, log = () => { }) {
+export async function runRequest(id, log = () => { }, options = {}) {
   const rec = getRequest(id);
   if (!rec) return;
   ensureDirs();
@@ -209,7 +209,7 @@ export async function runRequest(id, log = () => { }) {
 
   try {
     const exec = TEMPLATE_EXEC[rec.template_id];
-    if (!exec || !EXECUTORS[exec.skill]?.script) {
+    if (!exec || (exec.skill !== 'inbound-inspection-report' && !EXECUTORS[exec.skill]?.script)) {
       throw new Error(`模板 ${rec.template_id}（${rec.skill}）尚未接入执行器，暂时无法生成报告`);
     }
 
@@ -225,6 +225,19 @@ export async function runRequest(id, log = () => { }) {
     rec.period_start=range.start;rec.period_end=range.end;
     const sheets = files.filter(f => /\.(xlsx?|csv)$/i.test(f.name));
     let callFile = (isVoiceReport(rec.template_id) ? sheets.find(f => /通话|calls/i.test(f.name)) || sheets[0] : files[0]) || null;
+
+    if (isVoiceReport(rec.template_id) && rec.call_direction === 'inbound') {
+      updateRequest(id, { skill: 'inbound-inspection-report', stage: 'fetching' });
+      const outDir = path.join(OUT_DIR, id); fs.mkdirSync(outDir, { recursive: true });
+      const runner = options.inboundRunner || (await import('./inboundreport.mjs')).runInboundReport;
+      const result = await runner(rec, callFile, runDir, outDir, m => { updateRequest(id, { stage: /逐通|候选/.test(m) ? 'reviewing' : /生成Word/.test(m) ? 'generating' : 'fetching' }); log('[xj '+id+'] '+m); });
+      for (const file of result.outputs) if (!fs.existsSync(file.abs) || fs.statSync(file.abs).size <= 500) throw Error('呼入报告产物校验失败');
+      updateRequest(id, { status: 'success', stage: 'done', error: null,
+        fetch_rows: result.fetchRows, fetch_path: path.relative(path.join(__dirname, '..'), result.fetchPath), fetch_log: result.fetchLog,
+        report_path: JSON.stringify(result.outputs.map(p => path.relative(path.join(__dirname, '..'), p.abs))),
+        report_name: JSON.stringify(result.outputs.map(p => p.name)), executor_log: logTail(runDir) });
+      log('[xj '+id+'] 呼入语义巡检Word/PDF生成成功'); return;
+    }
 
     // 日期完整传给执行器。日期专属目录和对账清单防止复用旧整月/其他范围文件。
     if (!callFile && tenantId && isVoiceReport(rec.template_id)) {

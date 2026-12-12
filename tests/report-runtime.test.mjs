@@ -19,7 +19,7 @@ test('内置技能、独立 Python 和 DLC 回退无需原电脑目录', () => {
   assert.equal(r.status, 0, r.stderr);
 });
 
-test('五类报告通过真实执行器生成，呼入与余杭共用通用流程，种子导入幂等且业务库不受影响', { timeout: 120000 }, () => {
+test('三类报告真实生成，呼入与余杭共用独立路由，种子导入幂等且业务库不受影响', { timeout: 120000 }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-report-test-'));
   try {
     fs.mkdirSync(path.join(dir, 'server'));
@@ -29,6 +29,7 @@ test('五类报告通过真实执行器生成，呼入与余杭共用通用流�
     for (const f of ['calldirection.mjs', 'store.mjs', 'xjstore.mjs', 'xjrunner.mjs', 'xjrange.mjs', 'skillpaths.mjs']) {
       fs.copyFileSync(path.join(root, 'server', f), path.join(dir, 'server', f));
     }
+    fs.copyFileSync(path.join(root,'tests/fixtures/inbound-runner.mjs'),path.join(dir,'server/inboundreport.mjs'));
     for (const name of ['skills', 'seed']) fs.symlinkSync(path.join(root, name), path.join(dir, name), 'dir');
     const fixtures = spawnSync(pythonBin(), ['-B', path.join(root, 'tests/fixtures/report-inputs.py'), dir], { encoding: 'utf8' });
     assert.equal(fixtures.status, 0, fixtures.stderr);
@@ -56,8 +57,8 @@ test('五类报告通过真实执行器生成，呼入与余杭共用通用流�
         const rec = getRequest(id);
         assert.equal(rec.status, 'success', templateId + ': ' + rec.error + '\\n' + rec.executor_log);
         const outputs = JSON.parse(rec.report_path);
-        assert.equal(outputs.length, 1);
-        if(['voice-inbound','yuhang-shebao'].includes(templateId)){assert.equal(rec.call_direction,'inbound');assert.equal(rec.skill,'saas-xunjian-tongyong');assert.doesNotMatch(rec.executor_log,/generate_yuhangshebao_report/);}
+        assert.equal(outputs.length, ['voice-inbound','yuhang-shebao'].includes(templateId)?2:1);
+        if(['voice-inbound','yuhang-shebao'].includes(templateId)){assert.equal(rec.call_direction,'inbound');assert.equal(rec.skill,'inbound-inspection-report');assert.doesNotMatch(rec.executor_log,/generate_yuhangshebao_report/);}
         for (const f of outputs) assert.ok(fs.statSync(path.resolve(f)).size > 500);
         console.log(templateId + ': PASS (' + outputs.length + ' outputs)');
       }

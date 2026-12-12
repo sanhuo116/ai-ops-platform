@@ -70,6 +70,7 @@ export function moduleReadiness(checks) {
     ['browser', 'SaaS / 垒土 / 私有化浏览器任务', ['python', 'cdp']],
     ['reportsUpload', '巡检报告（上传数据）', ['python']],
     ['reportsFetch', '巡检报告（平台取数）', ['python', 'dlc']],
+    ['reportsInbound', '呼入语义巡检（配置与全量通话）', ['python', 'llm', 'planet', 'dlc', 'pdf']],
   ];
   return defs.map(([id, name, dependencies]) => {
     const missing = [...(!checks.skillsOk ? ['skills'] : []), ...dependencies.filter(k => !checks[k]?.ok)];
