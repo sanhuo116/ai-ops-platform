@@ -11,7 +11,7 @@ SKILLS_SRC="$WORKSPACE/.agents/skills"
 MSG="${1:-}"
 
 # 平台依赖的 skill 清单（新 skill 加入平台功能后，在这里补一行）
-SKILLS=(guizeyouhua huashubao siyouhua-xunjianyouhua jjwl-ls saas-xunjian-tongyong voiceagent-evidence-driven-optimizer)
+SKILLS=(guizeyouhua huashubao siyouhua-xunjianyouhua jjwl-ls saas-xunjian-tongyong voiceagent-evidence-driven-optimizer persona-test-corpus)
 
 echo "==> 1/4 同步 skill 快照"
 mkdir -p skills

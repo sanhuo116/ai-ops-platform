@@ -1,21 +1,22 @@
 {
-  "version": "1.0.1",
-  "last_verified": "2026-11-06",
+  "version": "1.1.0",
+  "last_verified": "2026-12-12",
   "offline_tests": {
-    "passed": 44,
-    "command": "python3 -m unittest discover -s scripts -p 'test_*.py' -v"
+    "passed": 47,
+    "command": "python -B -m unittest discover -s scripts -p 'test_*.py' -v"
   },
   "skill_structure_validation": "passed",
   "verification_scope": {
-    "live_auth_and_export": "verified in an authorized deployment",
-    "isolated_text_session_and_review": "verified in an authorized deployment",
-    "inbound_metadata_and_log_query": "verified in an authorized deployment",
-    "source_scripts_changed_in_this_documentation_revision": false
+    "original_skill_guards": "47 offline tests passed",
+    "platform_integration": "132 Node tests passed including consent/version/clone full-bank iteration and crash recovery",
+    "capability_mcp": "Real initialize/list/call and local LLM produced 4 synthetic personas and 7 cases; second proxy probe produced 4 personas and 8 cases",
+    "source_scripts_changed_in_this_revision": true,
+    "fresh_remote_bot_write": "Not performed in this revision; write/rollback and copy guards verified with synthetic clients"
   },
   "boundaries": [
-    "Login helper code is included; the full initial manual QR-login sequence was not rerun during packaging.",
-    "Portable write/rollback guards are tested offline; no fresh remote write was performed for documentation changes.",
-    "Other deployments, non-Prompt flows, complex knowledge writes, production publication and SIP/audio behavior require separate verification."
+    "MCP credentials are server-only runtime configuration, excluded from skills and Git.",
+    "Live customer-BOT end-to-end acceptance and logged-in browser UI were not performed for this revision.",
+    "Static persona corpus does not verify live user-simulator reactions, silence/multi-message events, ASR/TTS/SIP or formal publication."
   ],
   "fixtures": "Anonymous protocol structures and synthetic test data; no customer configuration or transcript corpus is distributed."
 }

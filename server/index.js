@@ -1340,8 +1340,8 @@ function scanXsFiles(id) {
 }
 
 // ============ Agent自动优化（voiceagent-evidence-driven-optimizer 平台化） ============
-import { createAoTask, updateAoTask, getAoTask, listAoTasks, createAoRegression, updateAoRegression, getAoRegression, listAoRegressions } from './aostore.mjs';
-import { runAoTask, runAoRegression, AO_UPLOAD_DIR, AO_DIR } from './aorunner.mjs';
+import { createAoTask, updateAoTask, getAoTask, listAoTasks, updateAoRegression, getAoRegression, listAoRegressions } from './aostore.mjs';
+import { runAoTask, AO_UPLOAD_DIR, AO_DIR } from './aorunner.mjs';
 import { listAoReports, addAoReport, getAoReport, deleteAoReport, generateAoReport } from './aoreports.mjs';
 import { checkLlmBot, checkLlmBotSync } from './botguard.mjs';
 import { planetQrAuthorizeUrl, planetSessionStatus, planetQrExchange, streamPlanetQr } from './planetqr.mjs';
@@ -1386,23 +1386,10 @@ function aoPump() {
     .catch(() => { })
     .finally(() => { aoRunning = false; aoPump(); });
 }
-const aoRegQueue = [];
-let aoRegRunning = false;
-function aoRegEnqueue(id) { aoRegQueue.push(id); aoRegPump(); }
-function aoRegPump() {
-  if (aoRegRunning || !aoRegQueue.length) return;
-  const id = aoRegQueue.shift();
-  aoRegRunning = true;
-  const r = getAoRegression(id);
-  if (!r || ['pass', 'fail', 'blocked', 'error'].includes(r.status)) { aoRegRunning = false; return aoRegPump(); }
-  runAoRegression(id, { log: m => console.log(`[ao-reg ${id}]`, m) })
-    .catch(() => { })
-    .finally(() => { aoRegRunning = false; aoRegPump(); });
-}
 // 服务重启恢复：未完成 AO 任务重新入队续跑（runAoTask 按阶段产物断点复用），而非标 failed
-for (const t of listAoTasks({ limit: 200 })) {
+for (const t of listAoTasks({ limit: 200 }).reverse()) {
   if(t.id.startsWith('gj')) continue; // 工单任务由持久化编排器核查中断，避免重复执行
-  if (t.status === 'running' || t.status === 'pending') {
+  if (['running','pending','queued'].includes(t.status)) {
     updateAoTask(t.id, { status: 'queued', stage_detail: `服务重启，自动续跑（从 ${t.stage || 'export'} 阶段恢复）` });
     aoEnqueue(t.id);
     console.log(`[ao ${t.id}] 重启恢复：重新入队（stage=${t.stage}）`);
@@ -1483,12 +1470,14 @@ route('POST', /^\/api\/ao\/tasks$/, async (m, body) => {
   const files = Array.isArray(body.files) ? body.files.slice(0, 10).map(f => ({ stored: String(f.stored || '').slice(0, 80), name: String(f.name || '').slice(0, 100) })) : [];
   // 未外呼模式：文档可选（无文档时由需求描述/bot 线上配置驱动台账与测试集）
   const requirementBrief = String(body.requirementBrief || '').slice(0, 8000);
-  const qcProblems = Array.isArray(body.qcProblems) ? body.qcProblems.slice(0, 200) : [];
+  if (body.qcProblems?.length) return bad('质检问题请从Agent质检页面勾选并确认纳入，以保留真实来源与同意记录');
   const id = aoId();
   createAoTask(id, {
     name: String(body.name || '').slice(0, 60) || `Agent优化-${botId}`,
     mode, botId, tenantId,
-    params: { files, requirementBrief, qcProblems, mode, table:body.table||'', days:Number(body.days??7),periodStart:body.periodStart||'',periodEnd:body.periodEnd||'' },
+    params: { files, requirementBrief, mode, autoOptimize:body.autoOptimize===true,
+      maxRounds:Math.max(1,Math.min(3,Number(body.maxRounds)||1)), personaCount:12,
+      table:body.table||'', days:Number(body.days??7),periodStart:body.periodStart||'',periodEnd:body.periodEnd||'' },
   });
   aoEnqueue(id);
   return ok({ id }, 201);
@@ -1500,6 +1489,20 @@ route('GET', /^\/api\/ao\/tasks\/([\w-]+)$/, m => {
   const t = getAoTask(m[1]);
   if (!t) return notFound('任务不存在');
   return ok(t);
+});
+
+route('POST', /^\/api\/ao\/tasks\/([\w-]+)\/retry$/, m => {
+  const task=getAoTask(m[1]);if(!task)return notFound('任务不存在');
+  if(task.status!=='failed')return bad('仅执行中断或失败任务可继续；已完成的语义失败不重复跑测挑选答案');
+  updateAoTask(task.id,{status:'pending',error:'',stage_detail:'按原用例与资源指纹继续执行'});
+  aoEnqueue(task.id);return ok({id:task.id,queued:true});
+});
+
+import { admitQualityIssues, caseCollection } from './aocasepool.mjs';
+route('GET', /^\/api\/ao\/tasks\/([\w-]+)\/cases$/, m => {
+  const task=getAoTask(m[1]); if(!task)return notFound('任务不存在');
+  let bank=[];try{bank=JSON.parse(fs.readFileSync(path.join(AO_DIR,m[1],'casebank.json'),'utf8'));}catch{}
+  return ok({...caseCollection(task),cases:bank});
 });
 
 // ============ AO 优化报告：列表 / 上传 / 下载 / 删除 / 重新生成 ============
@@ -1559,33 +1562,12 @@ route('POST', /^\/api\/ao\/tasks\/([\w-]+)\/reports\/generate$/, m => {
 
 // 数据边界：只有 Agent质检 发现的问题可流入 Agent自动优化的质检回归测试；
 // AI巡检（sy 私有化规则版话术）的问题是规则版口径，不进入本流程。
-route('POST', /^\/api\/ao\/regressions$/, async (m, body) => {
-  const botId = String(body.botId || '').trim();
-  if (!/^\d+$/.test(botId)) return bad('botId 必须是数字');
-  // 大模型 Agent 边界门禁
-  const guard = await checkLlmBot(botId);
-  if (!guard.ok) return bad(guard.message);
-  const sourceTaskId = String(body.sourceTaskId || '').slice(0, 40);
-  if (!sourceTaskId.startsWith('zj:')) {
-    return bad('质检回归测试的用例只能来自 AI质检（Agent质检）发现的问题；AI巡检（规则版话术）的问题不进入本流程');
-  }
-  const items = Array.isArray(body.problems) ? body.problems.slice(0, 50) : [];
-  if (!items.length) return bad('未选择质检问题');
-  const created = [];
-  for (const p of items) {
-    const rid = `rg${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}${Math.random().toString(36).slice(2, 4)}`;
-    createAoRegression(rid, {
-      source: 'zj', sourceTaskId,
-      callId: String(p.id || p.callId || '').slice(0, 40), botId,
-      problemKind: String(p.kind || '').slice(0, 40),
-      problemBrief: String(p.detail || p.brief || `${p.kind || ''} 节点:${p.node || ''} 期望:${p.expected || ''} 实际:${p.actual || ''}`).slice(0, 800),
-      caseJson: p.case || null,
-      aoTaskId: String(body.aoTaskId || '').slice(0, 40),
-    });
-    created.push(rid);
-    aoRegEnqueue(rid);
-  }
-  return ok({ created: created.length, ids: created }, 201);
+route('POST', /^\/api\/ao\/regressions$/, async (m, body, _q, req) => {
+  try {
+    const result=admitQualityIssues(body,req.user);
+    if(!result.duplicate)aoEnqueue(result.id);
+    return ok({...result,taskUrl:`/ao/tasks/${result.id}`},result.duplicate?200:201);
+  }catch(e){return bad(e.message);}
 });
 
 // 回归测试清单（质检回归测试页）
@@ -1605,15 +1587,8 @@ route('GET', /^\/api\/ao\/regressions\/([\w-]+)$/, m => {
 route('POST', /^\/api\/ao\/regressions\/([\w-]+)\/retry$/, m => {
   const r = getAoRegression(m[1]);
   if (!r) return notFound('回归任务不存在');
-  // 清理上次冻结/跑测产物（freeze 的 FREEZE_EXISTS 门禁要求目录干净）
-  const regDir = path.join(AO_UPLOAD_DIR, '..', 'ao-tasks', `reg-${m[1]}`);
-  if (fs.existsSync(regDir)) {
-    for (const f of ['frozen-bank.json']) { try { fs.unlinkSync(path.join(regDir, f)); } catch { } }
-    try { fs.rmSync(path.join(regDir, 'run'), { recursive: true, force: true }); } catch { }
-  }
-  updateAoRegression(m[1], { status: 'pending', error: '', stage_detail: '重新排队', progress: 0 });
-  aoRegEnqueue(m[1]);
-  return ok({ queued: true });
+  return bad('旧版单案回归不再重复执行；请到Agent质检勾选问题，纳入已创建测试副本的优化任务，执行完整集合回归');
+
 });
 
 import { startBrowserWorker } from './browserworker.mjs';

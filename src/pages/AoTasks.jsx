@@ -6,7 +6,7 @@ import { Bot, ChevronLeft, Loader2, RefreshCw, CheckCircle2, XCircle, AlertTrian
 import { fmtTime } from '../time.js'
 import SearchBox, { useSearch } from '../components/SearchBox.jsx'
 
-const STAGE_LABEL = { export: '配置基线', evidence: '问题输入', ledger: '政策台账', casebank: '测试集', freeze: '冻结', run: '真实跑测', review: '逐案归因', done: '完成' }
+const STAGE_LABEL = { export: '测试副本与基线', evidence: '问题输入', ledger: '政策台账', casebank: '测试集', freeze: '冻结', run: '真实跑测', review: '逐案归因', optimize:'副本优化', done: '完成' }
 const REG_BADGE = {
   pass: ['bg-emerald-50 text-emerald-700', 'PASS'],
   fail: ['bg-red-50 text-red-700', 'FAIL'],
@@ -134,6 +134,23 @@ export default function AoTasks() {
 }
 
 // ============ 任务详情 ============
+function AoCaseCollection({ task }) {
+  const [collection,setCollection]=useState(null)
+  const [page,setPage]=useState(0)
+  useEffect(()=>{apiFetch(`/api/ao/tasks/${task.id}/cases`).then(r=>r.json()).then(setCollection).catch(()=>{})},[task.id,task.status])
+  if(!collection)return null
+  const labels={knowledge:'知识标准问',policy:'政策与边界',persona:'MCP人设语料',history:'历史通话',quality:'用户确认的质检问题'}
+  const cases=collection.cases||[]
+  return <section className="card p-4 space-y-3">
+    <h2 className="font-medium">持续测试用例集合 · v{collection.version||0}（{cases.length}案）</h2>
+    <div className="flex gap-2 flex-wrap">{Object.entries(labels).map(([key,label])=><span key={key} className="badge bg-blue-50 text-blue-700">{label} {cases.filter(c=>c.origins?.includes(key)).length}</span>)}</div>
+    <p className="text-xs text-slate-500">质检问题需在Agent质检中勾选确认；新问题追加到新版本，每次都执行完整集合。不同来源可共同覆盖同一案。</p>
+    {collection.runs?.length>0&&<div className="flex gap-3 flex-wrap text-xs">{collection.runs.map(r=><Link className="text-blue-700 underline" key={r.task_id} to={`/ao/tasks/${r.task_id}`}>v{r.version}回归记录</Link>)}</div>}
+    <div className="divide-y max-h-[600px] overflow-auto">{cases.slice(page*20,(page+1)*20).map(c=><details key={c.id} className="py-2 text-sm"><summary className="cursor-pointer">{c.category} · {c.turns?.[0]?.user}</summary><div className="mt-2 bg-slate-50 p-3 space-y-2">{c.persona&&<p>人设：{c.persona}</p>}{c.turns?.map((t,i)=><div key={i}><p>用户：{t.user}</p><p className="text-emerald-700 whitespace-pre-wrap">验收：{t.expected}</p>{t.forbidden&&<p className="text-red-600">禁止：{t.forbidden}</p>}</div>)}<p className="text-xs text-slate-500 break-all">来源：{c.source_refs?.join('、')}</p></div></details>)}</div>
+    {cases.length>20&&<div className="flex items-center gap-3 text-sm"><button className="btn-ghost" disabled={!page} onClick={()=>setPage(p=>p-1)}>上一页</button><span>{page+1}/{Math.ceil(cases.length/20)}</span><button className="btn-ghost" disabled={(page+1)*20>=cases.length} onClick={()=>setPage(p=>p+1)}>下一页</button></div>}
+  </section>
+}
+
 export function AoTaskDetail() {
   const { id } = useParams()
   const [t, setT] = useState(null)
@@ -151,8 +168,11 @@ export function AoTaskDetail() {
           <h1 className="text-lg font-bold">{t.name || t.id}</h1>
           <span className={`badge ${t.mode === 'called' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50 text-violet-700'}`}>{t.mode === 'called' ? '已有通话' : '尚无通话'}</span>
         </div>
-        <span className="mono text-xs text-slate-400">bot {t.bot_id}{t.tenant_id ? ` · 租户 ${t.tenant_id}` : ''}{t.mode==='called'?` · ${t.params?.table==='inbound'?'呼入':t.params?.table==='outbound'?'外呼／呼出':'通话方向待确认'}`:''}</span>
+        <span className="mono text-xs text-slate-400">来源 Bot {t.bot_id}{t.result?.targetBotId?` → 测试副本 ${t.result.targetBotId}`:''}{t.tenant_id ? ` · 租户 ${t.tenant_id}` : ''}{t.mode==='called'?` · ${t.params?.table==='inbound'?'呼入':t.params?.table==='outbound'?'外呼／呼出':'通话方向待确认'}`:''}</span>
       </div>
+
+      <AoCaseCollection task={t} />
+      {t.result?.rounds?.length>0&&<div className="card p-4 text-sm space-y-2"><h2 className="font-medium">完整集合逐轮结果</h2>{t.result.rounds.map(r=><p key={r.round}>v{r.round} · {r.stat.cases}案 · PASS {r.stat.pass} / FAIL {r.stat.fail} / BLOCKED {r.stat.blocked}{r.receipt?' · 已保存副本修改与回读回执':''}</p>)}<p className={t.result.accepted?'text-emerald-700':'text-amber-700'}>{t.result.accepted?'本冻结文本测试集通过':'尚未验收通过'}</p></div>}
 
       <div className="card p-5 space-y-3">
         <div className="flex justify-between text-sm"><span>{STAGE_LABEL[t.stage] || t.stage} · {t.stage_detail}</span><span className="mono">{t.progress}%</span></div>
@@ -165,12 +185,14 @@ export function AoTaskDetail() {
         {t.status === 'failed' && (
           <div className="rounded-lg border border-destructive/40 bg-destructive-weak p-3 text-sm text-destructive-strong flex items-center justify-between gap-3">
             <span>{t.error}</span>
+            <button className="btn-primary text-xs shrink-0" onClick={async()=>{const r=await apiFetch(`/api/ao/tasks/${t.id}/retry`,{method:'POST'});const d=await r.json();if(d.error)alert(d.error);else load()}}>继续执行</button>
             {/AUTH_REQUIRED|会话过期|登录/.test(t.error || '') && (
               <a href={appPath('/planet/qr')} target="_blank" className="btn-primary text-xs shrink-0 inline-flex items-center gap-1">扫码验证星球会话 →</a>
             )}
           </div>
         )}
         {t.result?.note && <div className="text-xs text-slate-500 bg-slate-50 rounded p-2">{t.result.note}</div>}
+        {t.result?.coverageGaps?.length>0&&<ul className="text-xs text-amber-700 list-disc pl-5">{t.result.coverageGaps.map((g,i)=><li key={i}>{g}</li>)}</ul>}
       </div>
 
       {stat && (
@@ -204,9 +226,11 @@ export function AoTaskDetail() {
 // ============ 质检回归测试 ============
 export function AoRegression() {
   const [rows, setRows] = useState([])
+  const [runs, setRuns] = useState([])
   const [statusFilter, setStatusFilter] = useState('')
   const load = async () => {
     try { const r = await apiFetch(`/api/ao/regressions${statusFilter ? `?status=${statusFilter}` : ''}`); const d = await r.json(); setRows(d.rows || []) } catch { }
+    try { const r=await apiFetch('/api/ao/tasks?limit=200');const d=await r.json();setRuns((d.rows||[]).filter(t=>t.params?.rolling)) } catch {}
   }
   useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t) }, [statusFilter])
   const { q, setQ, filtered } = useSearch(rows)
@@ -215,7 +239,7 @@ export function AoRegression() {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2"><FlaskConical className="w-5 h-5 text-amber-600" />
           <h1 className="text-lg font-bold">质检回归测试</h1>
-          <span className="text-xs text-slate-400">质检问题 → LLM 设计回归用例 → freeze → 真实跑测 → PASS/FAIL/BLOCKED</span>
+          <span className="text-xs text-slate-400">用户确认质检问题 → 追加用例集合 → 测试副本全量回归</span>
         </div>
         <div className="flex items-center gap-2">
           <SearchBox value={q} onChange={setQ} placeholder="搜通话ID/bot/问题/结论…" className="w-60" />
@@ -225,7 +249,9 @@ export function AoRegression() {
           </select>
         </div>
       </div>
-      {!rows.length ? <div className="card p-10 text-center text-slate-400 text-sm">暂无回归任务——到 AI质检 → Agent质检 → 任务详情 → 质检问题清单，对问题点「是否回归测试」发起（仅 Agent质检问题可流入回归）</div> : !filtered.length ? <div className="card p-10 text-center text-slate-400 text-sm">无匹配「{q}」的回归任务</div> : (
+      <section className="card p-4 space-y-3"><h2 className="font-medium text-sm">持续集合回归</h2>{!runs.length?<p className="text-sm text-slate-500">暂无记录。到Agent质检勾选问题，选择对应优化任务，确认同意纳入后自动执行完整集合。</p>:runs.filter(t=>(!q||JSON.stringify(t).toLowerCase().includes(q.toLowerCase()))&&(!statusFilter||({done:t.result?.accepted?'pass':'fail',failed:'error',running:'running',pending:'pending',queued:'pending'}[t.status]===statusFilter))).map(t=><Link className="block border rounded-lg p-3 text-sm hover:bg-slate-50" key={t.id} to={`/ao/tasks/${t.id}`}><div className="font-medium text-blue-700">{t.name} · 集合v{t.params.collectionVersion}</div><p className="text-xs text-slate-500 mt-1">来源Bot {t.bot_id} → 测试副本 {t.result?.targetBotId||'核验中'} · {t.stage_detail}</p>{t.result?.stat&&<p className="text-xs mt-1">全量{t.result.stat.cases}案 · PASS {t.result.stat.pass} / FAIL {t.result.stat.fail} / BLOCKED {t.result.stat.blocked}</p>}</Link>)}</section>
+      {rows.length>0&&<h2 className="text-sm text-slate-500">历史单案回归记录（新问题使用上方持续集合）</h2>}
+      {!rows.length ? null : !filtered.length ? <div className="card p-10 text-center text-slate-400 text-sm">无匹配「{q}」的历史回归任务</div> : (
         <div className="card overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50"><tr>{['通话ID', 'bot', '问题类型', '回归用例', '跑测状态', '审核结论', '时间', ''].map(h => <th key={h} className="text-left px-3 py-2 text-xs font-medium text-slate-500">{h}</th>)}</tr></thead>

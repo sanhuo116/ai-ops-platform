@@ -40,6 +40,25 @@ CREATE TABLE IF NOT EXISTS ao_regressions (
 );
 CREATE INDEX IF NOT EXISTS idx_ao_reg_task ON ao_regressions(ao_task_id);
 CREATE INDEX IF NOT EXISTS idx_ao_reg_status ON ao_regressions(status);
+CREATE TABLE IF NOT EXISTS ao_case_sources (
+  id TEXT PRIMARY KEY,
+  root_task_id TEXT NOT NULL,
+  source_task_id TEXT NOT NULL,
+  source_bot_id TEXT NOT NULL,
+  collection_version INTEGER NOT NULL,
+  issue_key TEXT NOT NULL,
+  evidence_json TEXT NOT NULL,
+  consent_actor TEXT NOT NULL,
+  consent_at TEXT NOT NULL,
+  UNIQUE(root_task_id,source_task_id,issue_key)
+);
+CREATE TABLE IF NOT EXISTS ao_case_versions (
+  root_task_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  task_id TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(root_task_id,version)
+);
 `);
 
 const stmts = {};

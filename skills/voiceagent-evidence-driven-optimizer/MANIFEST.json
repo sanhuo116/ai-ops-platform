@@ -1,7 +1,7 @@
 {
   "sha256": {
-    "SKILL.md": "1da08d3602bcd8cdda002b1bceae0ad137458df8227bc7f7b81cd8172d854172",
-    "VALIDATION.json": "420ed76156e8473c7180dbc9ec6f61b8d50337aea4d8def68e88dead0109b751",
+    "SKILL.md": "d689be7388dc9dd5083a5c71a880172c5ecda2b729c9a918dcb3d421151ec713",
+    "VALIDATION.json": "ea229f8fabc96c5fabea47328bc3c64ce489a051e9b80732d4ad27e5559e059c",
     "agents/openai.yaml": "5b5d3f120ec7eb2dbb2325e6c97b988882b82790a6029a9761449a03c7250e24",
     "assets/casebank.example.json": "92211356b8e3408223ac4dbc2108227593db638b35219aa8464460855e4ed84a",
     "assets/coverage-template.csv": "d3457c0d00aab1c7f2e316b232819cacd7769d32445136f22c4bd14cd3efa2d0",
@@ -11,6 +11,7 @@
     "assets/variables.example.json": "94e0cee94661942122ea19c2d3ec7abdbb9f60ba41dea58350d1eeab33690e05",
     "references/case-design.md": "81bf1b00a73dea5d061e30cdf3990f3e8720c259aaf384129c146da1f9650340",
     "references/cli.md": "3d01a4aa3cf0d8da94795cbc8036bc0670bf62006511f87ef2c25e409deeed2d",
+    "references/continuous-cases.md": "69b14d34eac56876adae2db3a4021898b76ce9ff707a266ab462bb3847cbe33f",
     "references/credentials.md": "e9d272426700a1c83a4dfca7ea05f68ccd2ebe5825de0368955efd49214fc322",
     "references/data.md": "f0c52551e5a2cfd4ddb2c61f0dd85c9b711123b18c1ed40cac747fe5a537b675",
     "references/delivery.md": "ebdba3edcfc2e9c66f44dd154d947ac6866e5366fb4af0bcabd1569e2a9ec1ff",
@@ -25,11 +26,13 @@
     "scripts/fixtures/transfer-2.json": "296d79d041f64a52c06f3fa50623cf0514a9382939a3024249edbc6c5c10876c",
     "scripts/iteration.py": "be215a7e7a318f39b38deececda00b4b8cb8ff3607c1b675debf4267b0d6f836",
     "scripts/knowledge.py": "8fba4f11edd2f70ff973ea5d2c83d0ecadbfd5bbcad15beef5199d9059ed3d67",
-    "scripts/planet.py": "a0fe29c18927c106956b8815147a17eb5f64602b68d08a87ef044e55fc6504ef",
+    "scripts/planet.py": "e4c0edc2ce2ce7c21d2c6acf005515645c48ff50b76d8d0cb8de6216439835ae",
     "scripts/regression.py": "082f03a614ecf46ccd485c0dbc88588009e62a6d518db0933ad9083f61aa5f69",
     "scripts/requirements.txt": "f9815348cdb02ca54c793744f1253d1075a17245f9d9e64bee88cac63b21a7d9",
+    "scripts/safe_clone.py": "ee4d2933e25bde8b8fa349cac69ef97c6d6dbcc9bd56f49e9525472ec51bd511",
     "scripts/test_data.py": "e42a94caa3c2f0310bec1fe61514560088a2731eb85816251d2ac7622ccb5cd9",
     "scripts/test_planet.py": "eb57a6d6b9bb7fed0b103961884f9082c7470f8acfad28cbd03134b4d87de43a",
+    "scripts/test_safe_clone.py": "d248a6ed04ad7360f770d826c95be94f3b4683f8bed8ebdff20ea2348af3a2df",
     "scripts/test_workflow.py": "c65c79d2c6798cdde96ddc85f66b7207f3f12fc2192b588743049603d36afb3a",
     "scripts/warehouse.py": "6b6f2e37d373d7bf5defc593aaa21644ef0334331ce7af3a69a3391797e72b77"
   }

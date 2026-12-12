@@ -3,10 +3,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { pythonBin } from './skillpaths.mjs';
 
 import { AO_DIR } from './aorunner.mjs';
 
-const PY = process.env.DSH_PYTHON || path.join(process.env.HOME || '', '.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/bin/python3');
+const PY = pythonBin();
 const reportsDir = id => path.join(AO_DIR, id, 'reports');
 const listFile = id => path.join(reportsDir(id), 'reports.json');
 
@@ -25,6 +26,8 @@ export function listAoReports(taskId) {
 // 手工上传：file 已落盘到 reportsDir，生成清单项（rid 用文件名去重）
 export function addAoReport(taskId, { storedName, origName, size, source = 'manual', note = '' }) {
   const rows = readList(taskId);
+  const existing=rows.find(r=>r.file===storedName);
+  if(existing){Object.assign(existing,{name:origName,size,source,note,uploaded_at:new Date().toISOString()});writeList(taskId,rows);return existing;}
   const rid = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   rows.push({ id: rid, file: storedName, name: origName, size, source, note, uploaded_at: new Date().toISOString() });
   writeList(taskId, rows);
@@ -50,8 +53,8 @@ export function generateAoReport(taskId, task) {
   const rd = reportsDir(taskId);
   fs.mkdirSync(rd, { recursive: true });
   const load = (p, dflt) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return dflt; } };
-  const review = load(path.join(dir, 'review-v0.json'), {});
-  const ledger = load(path.join(dir, 'evidence', 'policy-ledger.json'), { entries: [] });
+  const review = load(path.join(dir, 'review-latest.json'), load(path.join(dir, 'review-v0.json'), {}));
+  const ledger = load(path.join(AO_DIR, task.params?.collectionRoot || taskId, 'evidence', 'policy-ledger.json'), { entries: [] });
   const bank = load(path.join(dir, 'casebank.json'), []);
   const stat = review.stat || {};
   const results = review.results || [];
@@ -83,6 +86,10 @@ for k, v in [('任务ID', info['taskId']), ('任务名', info['name']), ('模式
     row[0].text, row[1].text = k, str(v)
 
 doc.add_heading('一、优化结果总览', level=1)
+doc.add_paragraph(info['note'])
+doc.add_paragraph('来源 Bot：'+str(info['sourceBotId'])+'；测试副本：'+str(info['targetBotId'])+'；用例集合版本：'+str(info['collectionVersion']))
+for r0 in review.get('rounds',[]):
+    doc.add_paragraph('v'+str(r0['round'])+' 全量结果：'+json.dumps(r0['stat'],ensure_ascii=False))
 p = doc.add_paragraph()
 r = p.add_run(f"通过 {review.get('stat',{}).get('pass',0)} / 不通过 {review.get('stat',{}).get('fail',0)} / 阻塞 {review.get('stat',{}).get('blocked',0)}（共 {review.get('stat',{}).get('cases',0)} 案）")
 r.bold = True; r.font.size = Pt(13)
@@ -116,7 +123,7 @@ for r0 in review.get('results', []):
 doc.add_heading('四、后续动作', level=1)
 doc.add_paragraph('1. FAIL 案项：对照归因修正开发态提示词/知识条目，修复后在本任务发起「质检回归测试」复测；', style='List Bullet 2')
 doc.add_paragraph('2. BLOCKED 案项：多为网关/传输异常，可在网关稳定后重新跑测；', style='List Bullet 2')
-doc.add_paragraph('3. 基线 v0 已审核冻结；提示词修复迭代需在星球平台另行授权发布。', style='List Bullet 2')
+doc.add_paragraph('3. 原 Bot 只读；已授权修复仅写入独立副本开发态，每次修改后完整回归。正式发布及 ASR/TTS/SIP 现场验收另行进行。', style='List Bullet 2')
 
 doc.save(OUT)
 print('OK')
@@ -124,8 +131,11 @@ print('OK')
   const payload = JSON.stringify({
     taskId, name: task.name || taskId, mode: task.mode, status: task.status === 'done' ? '已完成' : task.status,
     finishedAt: new Date().toISOString().slice(0, 16).replace('T', ' '), cases: bank.length, botLabel,
+    sourceBotId:task.bot_id,targetBotId:task.result?.targetBotId||'未生成',collectionVersion:task.params?.collectionVersion||0,
+    note:task.result?.note||'历史基线报告，不能据此确认已完成优化。',
   });
-  const fname = `优化报告_${task.name || taskId}_${new Date().toISOString().slice(0, 10)}.docx`;
+  const safeName=String(task.name||taskId).replace(/[\\/\x00-\x1f:*?"<>|]/g,'_').slice(0,80);
+  const fname = `优化报告_${safeName}_${new Date().toISOString().slice(0, 10)}.docx`;
   const out = path.join(rd, fname);
   const r = spawnSync(PY, ['-c', script, payload, JSON.stringify(review), JSON.stringify(ledger), JSON.stringify(bank), out],
     { encoding: 'utf8', timeout: 120000, maxBuffer: 64 * 1024 * 1024 });

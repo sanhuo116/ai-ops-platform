@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { skillDir, pythonBin, reviewSkillDir, REPO } from './skillpaths.mjs';
 import { getLlmStatus } from './llm.mjs';
 import { checkPlanetSession, checkCdp, moduleReadiness } from './runtimehealth.mjs';
+import { capabilityConfig } from './capabilitymcp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -24,6 +25,7 @@ export const REQUIRED_SKILLS = [
   { name: 'leitu-branch-question', role: '垒土分支/问题库/发布', need: ['scripts/branch.mjs', 'scripts/question.mjs'] },
   { name: 'zhengze-shengcheng', role: '正则自动生成引擎', need: ['scripts/gen-engine.mjs'] },
   { name: 'voiceagent-evidence-driven-optimizer', role: '星球会话与 Agent 回归执行器', need: ['scripts/planet.py', 'scripts/regression.py'] },
+  { name: 'persona-test-corpus', role: 'MCP人设到测试语料', need: ['SKILL.md'] },
 ];
 export const EXTRA_SKILLS = [
   { name: 'zhijian-all', role: 'Agent 质检规则引擎', need: ['scripts/zhijian/core.py', 'scripts/zhijian/transcript.py', 'scripts/zhijian/facts.py', 'scripts/zhijian/grounding.py'] },
@@ -127,6 +129,8 @@ export async function envCheck() {
   const skillsOk = skills.every(s => s.ok);
   const coreReady = skillsOk && seed.ok && python.ok;
   const reviewEngine = { ok: extraSkills.every(s => s.ok) };
+  const mcpConfig=capabilityConfig();
+  const personaMcp={configured:!!(mcpConfig.url&&mcpConfig.token),detail:'仅检查服务端配置；调用时核验连接与工具，不返回凭据'};
   return {
     checkedAt: new Date().toISOString(),
     skills,
@@ -138,6 +142,7 @@ export async function envCheck() {
     llm,
     cdp,
     pdf,
+    personaMcp,
     modules: moduleReadiness({ skillsOk, python, dlc, llm, planet, cdp, reviewEngine, pdf }),
     db: { platform: fs.existsSync(path.join(__dirname, '..', 'data', 'platform.db')) },
     summary: {

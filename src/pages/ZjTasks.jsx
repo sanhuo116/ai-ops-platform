@@ -107,9 +107,13 @@ export function ZjTaskDetail() {
   const [regSel, setRegSel] = useState({})   // "rule|call_id|turn" -> true
   const [regMsg, setRegMsg] = useState('')
   const [regBusy, setRegBusy] = useState(false)
+  const [aoTargets, setAoTargets] = useState([])
+  const [aoTaskId, setAoTaskId] = useState('')
+  const [regTaskId, setRegTaskId] = useState('')
   const load = () => apiFetch(`/api/zj/tasks/${id}`).then(r => r.json()).then(setT).catch(() => { })
   useEffect(() => {
     load()
+    apiFetch('/api/ao/tasks?limit=200').then(r=>r.json()).then(d=>setAoTargets(d.rows||[])).catch(()=>{})
     apiFetch(`/api/zj/tasks/${id}/issues`).then(r => r.json()).then(d => { setIssues(d.issues || []); setFindings(d.findings || []) }).catch(() => { })
     const timer = setInterval(load, 2500)
     return () => clearInterval(timer)
@@ -229,10 +233,15 @@ export function ZjTaskDetail() {
             })}
           </div>
           {t.status === 'done' && Object.values(regSel).some(Boolean) && (
-            <div className="px-5 py-3 border-t border-border flex items-center justify-between bg-amber-50/40">
+            <div className="px-5 py-3 border-t border-border flex items-center justify-between gap-3 flex-wrap bg-amber-50/40">
               <span className="text-sm">已选 <b className="text-amber-600">{Object.values(regSel).filter(Boolean).length}</b> 条质检问题进入优化测试 case 集</span>
+              <select className="input max-w-md" aria-label="持续测试的优化任务" value={aoTaskId} onChange={e=>setAoTaskId(e.target.value)}>
+                <option value="">请选择持续测试的优化任务</option>
+                {aoTargets.filter(a=>String(a.bot_id)===String(t.bot_id)&&a.result?.targetBotId).map(a=><option key={a.id} value={a.id}>{a.name||a.id} · 测试副本 {a.result.targetBotId}</option>)}
+              </select>
+              <p className="w-full text-xs text-slate-500">点击确认后，将所选真实问题及通话上下文纳入持续测试集合，并在对应副本上执行完整集合回归。没有可选任务时，请先创建 Agent 优化任务。</p>
               <button
-                disabled={regBusy}
+                disabled={regBusy || !aoTaskId}
                 onClick={async () => {
                   setRegBusy(true); setRegMsg('')
                   try {
@@ -240,35 +249,26 @@ export function ZjTaskDetail() {
                     const pr = await apiFetch(`/api/bot/type?botId=${encodeURIComponent(String(t.bot_id))}`)
                     const pd = await pr.json()
                     if (pd && (pd.type === 'rule' || pd.type === 'deleted')) { setRegMsg('✗ ' + (pd.message || '该 bot 不支持回归测试')); setRegBusy(false); return }
-                    const items = Object.keys(regSel).filter(k => regSel[k]).map(k => {
-                      const [ruleId, callId, turn] = k.split('|')
-                      const f = findings.find(x => x.rule_id === ruleId && String(x.call_id) === callId && String(x.turn || 0) === turn)
-                      return {
-                        id: callId, kind: `${ruleId} ${f?.rule_name || ''}`.trim(), node: `轮次${turn}`,
-                        expected: f?.detail || f?.suggestion || '按提示词/知识库口径正确答复', actual: f?.evidence || '',
-                        detail: `${f?.rule_name || ''}：${f?.detail || f?.evidence || ''}`.slice(0, 400),
-                        case: null,
-                      }
-                    })
                     const r = await apiFetch('/api/ao/regressions', {
                       method: 'POST', headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ botId: String(t.bot_id), sourceTaskId: `zj:${t.id}`, problems: items }),
+                      body: JSON.stringify({ aoTaskId, consent:true, sourceTaskId: `zj:${t.id}`, issueKeys:Object.keys(regSel).filter(k=>regSel[k]) }),
                     })
                     const d = await r.json()
                     if (d.error) throw new Error(d.error)
-                    setRegMsg(`✓ 已发起 ${d.created} 条回归测试`)
+                    setRegMsg(d.duplicate?'✓ 所选问题已在集合中，未重复创建任务':`✓ 已纳入 ${d.created} 条问题，正在执行用例集 v${d.version} 全量回归`)
+                    setRegTaskId(d.id)
                     setRegSel({})
                   } catch (e) { setRegMsg('✗ ' + String(e.message || e)) }
                   setRegBusy(false)
                 }}
                 className="btn-primary text-sm inline-flex items-center gap-1.5">
                 {regBusy ? <Loader2 size={14} className="animate-spin" /> : <FlaskConical size={14} />}
-                发起回归测试（{Object.values(regSel).filter(Boolean).length}）
+                同意纳入并全量回归（{Object.values(regSel).filter(Boolean).length}）
               </button>
             </div>
           )}
           {regMsg && <div className={`px-5 py-2.5 text-sm ${regMsg.startsWith('✓') ? 'text-emerald-600' : 'text-red-600'}`}>
-            {regMsg} {regMsg.startsWith('✓') && <Link className="underline text-primary" to="/ao/regression">查看质检回归测试 →</Link>}
+            {regMsg} {regMsg.startsWith('✓') && <Link className="underline text-primary" to={`/ao/tasks/${regTaskId}`}>查看持续回归任务 →</Link>}
           </div>}
         </div>
       )}

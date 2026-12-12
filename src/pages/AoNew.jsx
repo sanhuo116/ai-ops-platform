@@ -19,6 +19,7 @@ export default function AoNew() {
   const [uploading, setUploading] = useState(false)
   const [requirementBrief, setRequirementBrief] = useState('')
   const [name, setName] = useState('')
+  const [autoOptimize, setAutoOptimize] = useState(true)
   const [err, setErr] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -56,7 +57,7 @@ export default function AoNew() {
       if (pd && pd.error) { setErr(pd.error); setSubmitting(false); return }
       const r = await apiFetch('/api/ao/tasks', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, mode, botId, tenantId, table, periodStart:mode==='called'?range.start:'', periodEnd:mode==='called'?range.end:'', files, requirementBrief }),
+        body: JSON.stringify({ name, mode, botId, tenantId, table, periodStart:mode==='called'?range.start:'', periodEnd:mode==='called'?range.end:'', files, requirementBrief, autoOptimize, maxRounds:1 }),
       })
       const d = await r.json()
       if (d.error) throw new Error(d.error)
@@ -89,7 +90,7 @@ export default function AoNew() {
             <FilePlus2 className="w-6 h-6 text-violet-600" />
             <div>
               <div className="font-medium text-sm">未外呼/呼入过</div>
-              <div className="text-xs text-slate-500 mt-0.5">提交 botId（可选附带知识库/需求文档）：按 bot 线上配置与文档拆解政策设计用例</div>
+              <div className="text-xs text-slate-500 mt-0.5">读取提示词和知识库，通过人设生成能力构建人设，再生成测试语料</div>
             </div>
           </button>
         </div>
@@ -102,7 +103,7 @@ export default function AoNew() {
             <h2 className="font-semibold text-sm">② {mode === 'called' ? '通话来源信息' : '知识来源信息'}</h2>
             <div className={`grid gap-4 ${mode === 'called' ? 'grid-cols-2' : 'grid-cols-1'}`}>
               <div>
-                <label className="text-xs text-slate-500 block mb-1">botId <span className="text-red-500">*</span></label>
+                <label className="text-xs text-slate-500 block mb-1">来源 Bot ID <span className="text-red-500">*</span></label>
                 <input className="input w-full" value={botId} onChange={e => setBotId(e.target.value)} placeholder="如 2927710" />
               </div>
               {mode === 'called' && (
@@ -145,9 +146,14 @@ export default function AoNew() {
 
             {mode === 'called' && (
               <div className="text-xs text-slate-500 bg-slate-50 rounded p-3 leading-5">
-                提交后将按 voiceagent-evidence-driven-optimizer 流程执行：星球 CLI 导出配置基线 → 数仓/历史通话整理问题输入 → 政策台账 → 全面测试集（含质检问题复现）→ freeze → <b>真实文本跑测</b>（独立会话）→ 逐案 PASS/FAIL/BLOCKED 归因。修复写入（prompt/知识变更）需另行明确授权。
+                按所选周期读取来源 Bot 的历史通话，结合完整提示词和知识库构建测试集。已确认的质检问题会持续纳入同一集合。
               </div>
             )}
+            <div className="rounded-lg bg-blue-50 p-3 text-sm space-y-2">
+              <p>系统自动创建独立测试副本。来源 Bot 只读，优化不直接写入线上 Bot。</p>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={autoOptimize} onChange={e=>setAutoOptimize(e.target.checked)} />基线测试后，按失败证据自动修复测试副本开发态并完整回归（最多一轮）</label>
+              <p className="text-xs text-slate-500">不勾选时仅诊断；正式发布和语音实呼验收另行进行。</p>
+            </div>
             <div>
               <label className="text-xs text-slate-500 block mb-1">任务名称 <span className="text-slate-400">（可选）</span></label>
               <input className="input w-full" value={name} onChange={e => setName(e.target.value)} placeholder="不填则自动命名" />

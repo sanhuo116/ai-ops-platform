@@ -12,7 +12,7 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
  const lookup={demo:demo.getDemoTask,kw:s.getKwBatch,xs:xs.getXsTask,xj:xj.getRequest,zj:zj.getZjTask,ao:ao.getAoTask,saas:s.getTask,private:s.getSyTask,lt:s.getLtTask};
  const urls={demo:'/demo/tasks',kw:'/kw/batch/tasks',xs:'/xs/tasks',xj:'/xj/reports',zj:'/zj/tasks',ao:'/ao/tasks',saas:'/tasks',private:'/sy/tasks',lt:'/lt'};
  const taskUrl=(module,id)=>module==='lt'?`/lt/${lookup.lt(id)?.kind==='branch'?'branch':'question'}`:urls[module]+(!['lt','xj'].includes(module)?`/${id}`:'');
- function readTask(t){const r=lookup[t.module]?.(t.id);if(!r)return null;const failed=['failed','error','blocked'].includes(r.status)||(t.module==='kw'&&r.failed>0&&r.done+r.failed>=r.total);return{status:failed?'failed':['done','success'].includes(r.status)?'done':'running',error:r.error||r.stage_detail||'',botId:r.export_bot_id||r.bot_id||'',prompt:r.prompt_text||'',delivery:{id:t.id,module:t.module,url:t.url,botId:r.export_bot_id||r.bot_id||'',sceneId:r.scene_id||'',result:r.result||null,report:r.report_name||'',progress:r.progress}};}
+ function readTask(t){const r=lookup[t.module]?.(t.id);if(!r)return null;const failed=(t.module==='ao'&&r.status==='done'&&r.result?.accepted===false)||['failed','error','blocked'].includes(r.status)||(t.module==='kw'&&r.failed>0&&r.done+r.failed>=r.total);return{status:failed?'failed':['done','success'].includes(r.status)?'done':'running',error:r.error||r.stage_detail||'',botId:r.result?.targetBotId||r.export_bot_id||r.bot_id||'',prompt:r.prompt_text||'',delivery:{id:t.id,module:t.module,url:t.url,botId:r.result?.targetBotId||r.export_bot_id||r.bot_id||'',sceneId:r.scene_id||'',result:r.result||null,report:r.report_name||'',progress:r.progress}};}
 
  async function materialInput(op,order){
   const attachments=fileIndexes(op.params.materialFiles,order.attachments).map(i=>order.attachments[i]);
@@ -84,7 +84,7 @@ export function createGdAdapter({launch,templates,checkBot,checkRuleBot}){
   if(kind==='ao'){
    const awaitedMaterials=await materialInput(op,order);
    const pending=path.join(data,'ao-uploads',id);fs.mkdirSync(pending,{recursive:true});const files=materials.map((a,i)=>{const stored=`${id}_${i}${path.extname(a.path)}`;fs.copyFileSync(a.path,path.join(pending,stored));return{stored,name:a.name};});
-   create('ao',id,()=>ao.createAoTask(id,{name:`工单${order.id}`,mode:p.mode,botId:p.botId,tenantId:p.tenantId||'',params:{files,requirementBrief:p.requirementBrief,qcProblems:p.qcProblems||[],sourceTaskIds:p.sourceTaskIds||[],gdMaterials:awaitedMaterials,days:+p.days||7,periodStart:p.periodStart||'',periodEnd:p.periodEnd||'',table:p.mode==='called'?requireCallDirection(p.table):p.table,mode:p.mode,source:`gd:${order.id}`} }));
+   create('ao',id,()=>ao.createAoTask(id,{name:`工单${order.id}`,mode:p.mode,botId:p.botId,tenantId:p.tenantId||'',params:{autoOptimize:true,maxRounds:1,files,requirementBrief:p.requirementBrief,qcProblems:p.qcProblems||[],sourceTaskIds:p.sourceTaskIds||[],gdMaterials:awaitedMaterials,days:+p.days||7,periodStart:p.periodStart||'',periodEnd:p.periodEnd||'',table:p.mode==='called'?requireCallDirection(p.table):p.table,mode:p.mode,source:`gd:${order.id}`} }));
   }
   if(kind==='saas'){
    const params={days:+p.days||30,periodStart:p.periodStart||'',periodEnd:p.periodEnd||'',useSeed:false,table:p.callSource==='fetch'?requireCallDirection(p.table):p.table,companyId:p.tenantId||'',minDuration:+p.minDuration||0,callSource:p.callSource,source:`gd:${order.id}`};

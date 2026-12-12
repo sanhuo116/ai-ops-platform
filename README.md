@@ -139,10 +139,13 @@ npm start         # 启动本机后端，部署入口见下文 Nginx 部署与�
 ## Agent自动优化（voiceagent-evidence-driven-optimizer 平台化）
 
 - 适用范围：**仅大模型 Agent**（botFlowTypeCode 非 static_flow）。规则版（静态对话流）bot 提交时拦截并引导至「私有化话术包直优」；已删除 bot 同样拦截（`/api/bot/type` 预检 + 后端门禁）。
-- 两种模式：**已外呼**（botId+租户ID，质检问题作为测试集输入）/ **未外呼**（botId+知识库/需求文档多份上传，台账驱动设计）。
-- 执行链路：星球 CLI export 开发态配置基线 → 政策台账拆解（LLM，504 自动减半重试）→ 测试集逐案设计（expected_action 枚举归一化 + 台账模板兜底）→ lint+语义审核+freeze → SockJS 真实文本跑测 → 逐案 PASS/FAIL/BLOCKED 归因审核。修复写入（iteration.py）不自动执行，需用户明确授权。
-- 网关对策：全部 LLM 调用 NOTHINK+json_object；casebank 逐案生成；单案审核失败记 BLOCKED 不炸任务。
-- 质检回归：sy 巡检问题（通话ID）→ LLM 生成单案回归用例 → freeze → 真实跑测 → PASS/FAIL/BLOCKED。修复前 FAIL、修复后重测 PASS 即闭环。
+- 两种模式：**已有通话**（来源botId+租户ID+方向+日历周期）/ **尚无通话**（botId+可选材料）。两者均先创建并核验独立副本，来源 Bot 仅作只读配置/历史来源，真实测试和修改只作用于副本开发态。
+- 测试集来源：完整提示词与FAQ嵌套答案、业务材料、政策边界、多轮/动作/兜底、历史用户问法、人设生成语料、用户明确确认的Agent质检问题。尚无通话模式默认通过能力平台 MCP 取回“生产前评测人设生成prompt”规范，再在本地生成人设与测试语料；不要求提交人自己设计人设或在备注写特殊格式。默认12条人设，不等于全部场景覆盖；静态文本语料不等同实时用户模拟器。
+- 流程：副本/完整配置基线 → 完整来源与政策台账 → 合并case集 → 结构校验+独立语义审核+指纹冻结 → SockJS独立会话全量执行 → 逐案审核及CLI finalize → 经用户勾选授权，按确认失败最小修改副本 → 写后回读 → 新目录完整回归。默认最多一轮，服务端最多三轮；特殊知识/动作等不支持项停止并保留风险，不强造全通过，不自动正式发布。`done`表示执行完成，`result.accepted`才表示当前冻结文本集通过；未通过的优化不会被工单编排器当成功交付。
+- 质检推送：只接收真实完成的Agent质检任务，核对来源Bot与原始通话上下文。用户勾选问题、选择对应优化任务并点击“同意纳入并全量回归”后，持久化同意人/时间/原始证据，幂等去重，创建新版本任务；上一版全部case与新增问题合并后全量回归，保留旧版本/失败结论，不改正在执行的冻结集。规则版AI巡检问题不进入该集合。
+- 交付区提供完整casebank、来源/集合版本清单、逐轮结果、人设Excel及优化报告；详情页可展开验收口径和来源。新增知识标准问、高风险重复稳定性及ASR/TTS/SIP现场验证不能由本轮文本通过替代。
+- 服务端能力平台 MCP 配置：环境变量 `AIOPS_CAPABILITY_MCP_URL` / `AIOPS_CAPABILITY_MCP_TOKEN`，或本项目忽略版本管理的 `data/runtime/capability-platform.json`（`url`、`token`，文件权限0600）。凭据不会返回页面或写入skill。MCP失败明确停止人设环节，不静默生成其他领域人设。AO模型代理为 `AIOPS_AO_LLM_PROXY`（默认 `HTTPS_PROXY` 或本机7897，空字符串直连）。
+- 关键接口：`GET /api/ao/tasks/:id/cases` 查看来源和版本，`POST /api/ao/regressions` 以 `aoTaskId/sourceTaskId/issueKeys/consent:true` 确认纳入，`POST /api/ao/tasks/:id/retry` 仅继续执行失败的任务。所有接口保持登录校验；不接受客户端提供的虚构问题或黄金答案。回归：`node --test tests/ao-continuous.test.mjs tests/ao-workflow.test.mjs`。
 
 ## 星球扫码验证（飞书 SSO 页面内托管）
 
