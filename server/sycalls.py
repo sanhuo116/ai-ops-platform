@@ -7,6 +7,24 @@ import zipfile
 from array import array
 from functools import lru_cache
 from xml.parsers import expat
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/_shared"))
+from call_records import calls_from_records, group_records, has_field, parse_turns, pick, read_rows
+
+
+class PerTurnFormat(Exception):
+    pass
+
+
+def parse_common(xlsx, output):
+    rows = list(read_rows(xlsx))
+    records = group_records(rows)
+    calls = calls_from_records(records)
+    with open(output, "w", encoding="utf-8") as out:
+        for call in calls:
+            out.write(json.dumps(call, ensure_ascii=False, default=str) + "\n")
+    return {"count": len(calls), "rows": len(rows), "empty": len(records) - len(calls)}
 
 
 def local(name):
@@ -64,35 +82,9 @@ class SharedStrings:
         self.file.close()
 
 
-def turns_from_text(detail):
-    turns = []
-    text = detail.strip()
-    if text.startswith("["):
-        try:
-            items = json.loads(text)
-            for item in items if isinstance(items, list) else []:
-                match = re.match(r"^\d+\s*:\s*(AI|ME|用户|客户|机器人)\s*:\s*(.*)$", str(item), re.S)
-                if match:
-                    role = "AI" if match[1] in ("AI", "机器人") else "ME"
-                    turns.append({"role": role, "text": match[2].strip()})
-                elif str(item).strip():
-                    turns.append({"role": "ME", "text": str(item).strip()})
-        except (ValueError, TypeError):
-            pass
-    if not turns:
-        for line in text.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            match = re.match(r"^(AI|ME|用户|客户|机器人)\s*[:：]\s*(.*)$", line, re.S)
-            role = "AI" if match and match[1] in ("AI", "机器人") else "ME"
-            content = match[2].strip() if match else line
-            if content:
-                turns.append({"role": role, "text": content})
-    return turns
-
-
 def parse_calls(xlsx, output):
+    if Path(xlsx).suffix.lower() == ".xls" and not zipfile.is_zipfile(xlsx):
+        return parse_common(xlsx, output)
     with zipfile.ZipFile(xlsx) as archive, open(output, "w", encoding="utf-8") as out:
         sheets = [name for name in archive.namelist() if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", name)]
         if not sheets:
@@ -133,20 +125,22 @@ def parse_calls(xlsx, output):
                     if not any(value.strip() for value in cells.values()):
                         return
                     state["header"] = {col: value.strip().lstrip("\ufeff") for col, value in cells.items()}
-                    if not {"通话详情", "通话记录"}.intersection(state["header"].values()):
+                    if not has_field(dict.fromkeys(state["header"].values()), "text"):
                         raise ValueError("未识别到通话文本列：Excel 表头须包含「通话记录」或「通话详情」，例如 AI:您好、ME:我要咨询")
+                    if has_field(dict.fromkeys(state["header"].values()), "role"):
+                        raise PerTurnFormat()
                     return
                 if not any(value.strip() for value in cells.values()):
                     return
                 state["rows"] += 1
                 data = {header: cells.get(col, "") for col, header in state["header"].items()}
-                detail = data.get("通话详情") or data.get("通话记录") or ""
-                turns = turns_from_text(detail)
+                detail = pick(data, "text")
+                turns = parse_turns(detail)
                 if not turns:
                     state["empty"] += 1
                     return
-                cid = data.get("通话记录ID") or data.get("通话记录id") or data.get("线索编号") or ("r" + str(state["count"]))
-                template = data.get("外呼任务模板") or data.get("话术名称") or data.get("Bot名称") or ""
+                cid = pick(data, "id", "r" + str(state["count"]))
+                template = pick(data, "tpl")
                 out.write(json.dumps({"id": str(cid), "tpl": template, "turns": turns}, ensure_ascii=False) + "\n")
                 state["count"] += 1
                 if state["count"] % 50000 == 0:
@@ -164,6 +158,9 @@ def parse_calls(xlsx, output):
 
 
 if __name__ == "__main__":
-    result = parse_calls(sys.argv[1], sys.argv[2])
+    try:
+        result = parse_calls(sys.argv[1], sys.argv[2])
+    except PerTurnFormat:
+        result = parse_common(sys.argv[1], sys.argv[2])
     print(f'DONE {result["count"]}', file=sys.stderr)
     print(json.dumps(result))

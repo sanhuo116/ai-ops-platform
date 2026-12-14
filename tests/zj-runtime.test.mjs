@@ -24,7 +24,7 @@ test('平台质检通过真实引擎和按天 Word 交付，保留红线与规�
     fs.mkdirSync(path.join(dir, 'server'));
     fs.mkdirSync(path.join(dir, 'src'));
     fs.copyFileSync(path.join(root, 'src/dateRange.js'), path.join(dir, 'src/dateRange.js'));
-    for (const f of ['xjrange.mjs', 'calldirection.mjs', 'store.mjs', 'skillpaths.mjs', 'zjstore.mjs', 'zjengine.mjs', 'zjpipeline.mjs', 'dlcquery.mjs', 'zjresult.mjs']) {
+    for (const f of ['xjrange.mjs', 'calldirection.mjs', 'store.mjs', 'skillpaths.mjs', 'zjstore.mjs', 'zjengine.mjs', 'callfile.mjs', 'zjpipeline.mjs', 'dlcquery.mjs', 'zjresult.mjs']) {
       fs.copyFileSync(path.join(root, 'server', f), path.join(dir, 'server', f));
     }
     fs.symlinkSync(path.join(root, 'skills'), path.join(dir, 'skills'), 'dir');
@@ -52,6 +52,13 @@ const inspect=JSON.parse(fs.readFileSync('data/zj-tasks/synthetic/inspect.json')
 for(const r of inspect.reports)for(const f of [...r.redline_hits,...r.deductions])assert.ok(!f.detail.includes('规则执行异常'),f.detail);
 const sc=buildScenario(path.resolve('data/zj-tasks/synthetic'),{id:'kb-only',bot_id:0},{kbBase64:fs.readFileSync('kb.xlsx').toString('base64')});
 const kbOnly=runZjInspect(path.resolve('data/zj-tasks/synthetic'),sc);assert.equal(kbOnly.reports.find(r=>r.call_id==='grounded').verdict,'合格');
+for(const file of ['calls-inline.xlsx','calls-shared.xlsx','calls.csv']){
+  const id='upload-'+file.replaceAll('.','-');createZjTask(id,0,{...params,uploadFile:path.resolve(file)});fs.mkdirSync('data/zj-tasks/'+id,{recursive:true});
+  await runZjTask(id,getZjTask(id));const t=getZjTask(id);assert.equal(t.status,'done',t.error);assert.equal(t.call_count,3);
+  const result=JSON.parse(t.result);assert.equal(result.summary.total,3);assert.equal(result.summary.redline_calls,1);assert.equal(result.summary.by_rule.C01,1);
+  assert.equal(result.days['2026-12-08'].summary.total,1);assert.equal(result.days['2026-12-09'].summary.total,2);
+  const normalized=fs.readFileSync('data/zj-tasks/'+id+'/calls.jsonl','utf8').trim().split('\\n').map(s=>JSON.parse(s));assert.equal(normalized.length,3);assert.equal(normalized[0].day,'2026-12-08');
+}
 const {enable}=await import('./server/zjnotify.mjs');enable();
 for(const notifyCase of ['throw','null','missing-fails']){
   const id='notify-'+notifyCase;createZjTask(id,0,{...params,notifyCase});fs.mkdirSync('data/zj-tasks/'+id,{recursive:true});
@@ -60,13 +67,13 @@ for(const notifyCase of ['throw','null','missing-fails']){
   if(notifyCase==='missing-fails')assert.equal(r.notify.error,'fixture no permission');
 }
 fs.writeFileSync('broken.jsonl','not-json');createZjTask('broken',0,{...params,uploadFile:path.resolve('broken.jsonl')});fs.mkdirSync('data/zj-tasks/broken',{recursive:true});
-await assert.rejects(()=>runZjTask('broken',getZjTask('broken')));assert.equal(getZjTask('broken').status,'failed');assert.equal(getZjTask('broken').stage,'inspect');
+await assert.rejects(()=>runZjTask('broken',getZjTask('broken')));assert.equal(getZjTask('broken').status,'failed');assert.equal(getZjTask('broken').stage,'fetch');
 db.close();
 `;
     const fixture = spawnSync(pythonBin(), ['-B', '-c', `
 from openpyxl import Workbook
 from pathlib import Path
-import sys
+import sys,json
 sys.path.insert(0, ${JSON.stringify(path.join(root, 'skills/zhijian-all/scripts'))})
 from zhijian.facts import FactBase, KBEntry
 from zhijian.grounding import Grounding
@@ -74,6 +81,9 @@ from types import SimpleNamespace
 g = Grounding.build(FactBase('', kb_entries=[KBEntry('1','索道票价','索道价格60元')]), SimpleNamespace(SPOTS=['索道']))
 assert g.best_kb('索道价格')[0]['id'] == '1'
 w=Workbook();w.active.append(['问题','答案']);w.active.append(['门票价格','门票价格60元']);w.save('kb.xlsx')
+sys.path.insert(0, ${JSON.stringify(path.join(root, 'tests/fixtures'))})
+from call_upload_inputs import write_inputs
+write_inputs(Path.cwd(), json.loads(${JSON.stringify(JSON.stringify(calls))}))
 `], { cwd: dir, encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
     assert.equal(fixture.status, 0, fixture.stderr);
     const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], {

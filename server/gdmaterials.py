@@ -22,6 +22,7 @@ for item in json.load(sys.stdin):
             wb=load_workbook(p,read_only=True,data_only=True)
             rows=[]; sections=[]
             for ws in wb:
+                ws.reset_dimensions()
                 r=[[str(c) if c is not None else '' for c in row] for row in ws.iter_rows(values_only=True)]
                 sections.append(ws.title+'\n'+'\n'.join(' | '.join(x) for x in r));rows.extend(r)
             text='\n'.join(sections);wb.close()

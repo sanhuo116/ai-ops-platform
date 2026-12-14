@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { updateZjTask, getZjTask } from './zjstore.mjs';
 import { resolveCompanyId } from './companyresolve.mjs';
 import { pythonBin } from './skillpaths.mjs';
+import { parseCallFile } from './callfile.mjs';
 import { dlcQuery } from './dlcquery.mjs';
 import { normalizeZjNotification } from './zjresult.mjs';
 import { buildScenario, runZjInspect, collectIssues } from './zjengine.mjs';
@@ -63,12 +64,17 @@ export async function stageFetch(taskId, task, io) {
   updateZjTask(taskId, { stage: 'fetch', stage_detail: '通话取数（DLC）…', progress: 35 });
   const uploadFile = task.params?.uploadFile;
   if (uploadFile && fs.existsSync(uploadFile)) {
-    // 上传文件（xlsx/csv/jsonl）直接交给 zhijian load_calls 解析（列名别名兼容），保留开始时间等元数据
-    fs.copyFileSync(uploadFile, callsPath(taskId));
-    const head = fs.readFileSync(uploadFile, 'utf8').split('\n').filter(Boolean).length;
-    log5(io, taskId, `fetch: 使用上传文件 ${path.basename(uploadFile)}`);
-    updateZjTask(taskId, { call_count: head, stage_detail: `取数完成（上传 ${head} 通）`, progress: 55 });
-    return head;
+    // 所有上传格式先正规化为 JSONL；保留日期供按天质检，不能把 Excel 二进制改名成 JSONL。
+    const calls = parseCallFile(uploadFile);
+    if (!calls.length) throw new Error('上传文件没有有效通话文本，请检查「通话记录」或「通话详情」列');
+    const dest = callsPath(taskId), temp = dest + '.tmp';
+    try {
+      fs.writeFileSync(temp, calls.map(call => JSON.stringify(call)).join('\n') + '\n');
+      fs.renameSync(temp, dest);
+    } finally { fs.rmSync(temp, { force: true }); }
+    log5(io, taskId, `fetch: 使用上传文件 ${path.basename(uploadFile)}，解析 ${calls.length} 通`);
+    updateZjTask(taskId, { call_count: calls.length, stage_detail: `取数完成（上传 ${calls.length} 通）`, progress: 55 });
+    return calls.length;
   }
   // DLC 取数口径与 saas 巡检一致（外呼/呼入），额外取 start_time 按天分组
   let companyId = task.params?.companyId;

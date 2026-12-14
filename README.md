@@ -136,7 +136,7 @@ npm start         # 启动本机后端，部署入口见下文 Nginx 部署与�
 | `/ao/regression` | **Agent自动优化 · 质检回归测试**：回归清单——用例、真实跑测状态、审核结论、失败重试 |
 | `/sy/tasks/:id` 质检问题清单 | 全量巡检问题分页浏览，逐条「是否回归测试」勾选发起（仅大模型 Agent bot） |
 
-私有化通话 Excel 导入兼容共享字符串（sharedStrings）、富文本和 inlineStr；按「通话记录」或「通话详情」表头识别文本，日志分别显示有效通话和空白文本行数。共享文本暂存磁盘，工作表流式解析。导入完整成功后才替换通话缓存，空缓存会重新解析，失败不会复用部分结果。回归：`node --test tests/sy-import.test.mjs`。
+全平台通话上传共用 `skills/_shared/call_records.py` 的列名与对话格式契约，覆盖 SaaS/私有化规则优化、Agent质检、语音巡检报告、工单转交及Agent历史证据解析。Excel兼容共享字符串、富文本、inlineStr及错误的A1范围声明；CSV兼容BOM和带引号的多行对话。质检先正规化为JSONL再执行，不将Excel二进制改名成JSONL。私有化大文件仍流式解析、共享文本暂存磁盘，完整导入后才替换缓存。报告统计保留无转写实例作为分母，质检/优化只接收有文本的通话。详情见[全平台通话导入兼容](docs/2026-12-14-call-upload-compatibility.md)。
 
 ## Agent自动优化（voiceagent-evidence-driven-optimizer 平台化）
 

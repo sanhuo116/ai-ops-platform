@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import copy
-import csv
 import json
 import math
 import re
@@ -21,7 +21,9 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Inches, Pt, RGBColor
-from openpyxl import load_workbook
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_shared"))
+from call_records import FIELDS as CALL_FIELDS, read_records, seconds
 
 from fraud_tag import classify_fraud_status  # noqa: F401  (保留供案例筛选使用)
 from report_helpers import (
@@ -66,6 +68,9 @@ FIELD_ALIASES = {
     "意向标签": ["意向标签", "通话总结", "summary", "call_summary"],
 }
 
+for _logical, _shared in {"通话记录id": "id", "话术名称": "tpl", "通话开始时间": "start", "通话结束时间": "end", "通话状态": "status", "通话时长": "duration", "通话记录": "text"}.items():
+    FIELD_ALIASES[_logical] = list(dict.fromkeys(CALL_FIELDS[_shared] + FIELD_ALIASES[_logical]))
+
 FONT_CANDIDATES = [
     "/System/Library/Fonts/PingFang.ttc",
     "/System/Library/Fonts/Hiragino Sans GB.ttc",
@@ -83,8 +88,7 @@ def font(size: int, bold: bool = False):
 
 
 def parse_seconds(value) -> int:
-    match = re.search(r"(\d+)", str(value or ""))
-    return int(match.group(1)) if match else 0
+    return int(seconds(value) or 0)
 
 
 def parse_tags(value) -> list[str]:
@@ -107,33 +111,19 @@ def parse_tags(value) -> list[str]:
 
 
 def dedupe_records(path: Path) -> tuple[list[dict], int, dict[str, bool]]:
-    if str(path).lower().endswith(".csv"):
-        # 平台直接导出的 CSV（UTF-8 BOM），大文件可达数十万行，
-        # 用 csv 模块流式读取，避免 openpyxl 与一次性 list 造成的内存压力。
-        csv.field_size_limit(10**9)
-        with open(path, encoding="utf-8-sig", newline="") as fh:
-            reader = csv.reader(fh)
-            raw_rows = list(reader)
-        headers = [str(x).strip() if x is not None else "" for x in raw_rows[0]]
-        rows = [tuple(row) for row in raw_rows]
-        del raw_rows
-    else:
-        # Some exports declare the worksheet dimension as A1 even though cells
-        # beyond column A contain data. Non-read-only mode reads those cells.
-        workbook = load_workbook(path, read_only=False, data_only=True)
-        worksheet = workbook[workbook.sheetnames[0]]
-        rows = list(worksheet.iter_rows(values_only=True))
-        headers = [str(x).strip() if x is not None else "" for x in rows[0]]
-    header_index = {header: idx for idx, header in enumerate(headers) if header}
+    source_rows = read_records(path, require_text=False)
+    headers = list(dict.fromkeys(key for row in source_rows for key in row))
+    rows = [tuple(headers)] + [tuple(row.get(header) for header in headers) for row in source_rows]
+    header_index = {header.casefold(): idx for idx, header in enumerate(headers) if header}
     field_presence = {
-        logical_name: any(candidate in header_index for candidate in candidates)
+        logical_name: any(candidate.casefold() in header_index for candidate in candidates)
         for logical_name, candidates in FIELD_ALIASES.items()
     }
 
     def source_value(row, logical_name):
         for candidate in FIELD_ALIASES.get(logical_name, [logical_name]):
-            idx = header_index.get(candidate)
-            if idx is not None and idx < len(row):
+            idx = header_index.get(candidate.casefold())
+            if idx is not None and idx < len(row) and row[idx] is not None and row[idx] != "":
                 return row[idx]
         return None
 
@@ -497,6 +487,9 @@ def normalize_transcript(value) -> str:
     每轮通常带四位轮次编号前缀（如 ``0000:AI:``）。统一后再按轮次解析，
     避免因编号前缀或分隔符差异导致角色识别不到。
     """
+    if isinstance(value, list) and any(isinstance(item, dict) for item in value):
+        from call_records import parse_turns
+        return "\n".join(f"{i:04d}:{turn['role']}:{turn['text']}" for i, turn in enumerate(parse_turns(value, preserve_human=True)))
     text = str(value or "").strip()
     if not text:
         return ""

@@ -42,6 +42,22 @@ f.main()
   assert.equal((await submit({periodStart:'2026-02-30',periodEnd:'2026-03-01'})).status,400);
   for(const endpoint of ['/api/tasks','/api/zj/tasks','/api/ao/tasks'])for(const dates of [{periodStart:'2026-02-30',periodEnd:'2026-03-01'},{periodStart:'2026-12-03',periodEnd:'2026-12-01'},{periodStart:'2026-12-01'}]){const res=await fetch(origin+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({botId:'123',mode:'called',table:'inbound',...dates})});assert.equal(res.status,400);assert.match((await res.json()).error,/日期/);}
 
+
+  const uploadFixtures=spawnSync(pythonBin(),['-B','-c',`import sys,json\nfrom pathlib import Path\nsys.path.insert(0,${JSON.stringify(path.join(root,'tests/fixtures'))})\nfrom call_upload_inputs import write_inputs\nwrite_inputs(Path.cwd(),[{'id':'upload1','day':'2026-11-01','turns':[{'role':'AI','text':'您好'},{'role':'ME','text':'咨询'}]},{'id':'upload2','day':'2026-11-02','turns':[{'role':'AI','text':'再见'},{'role':'ME','text':'谢谢'}]}])`],{cwd:dir,encoding:'utf8'});assert.equal(uploadFixtures.status,0,uploadFixtures.stderr);
+  const upload=(endpoint,file,name=file)=>{const form=new FormData();form.append('file',new Blob([fs.readFileSync(path.join(dir,file))]),name);return fetch(origin+endpoint,{method:'POST',body:form});};
+  for(const file of ['calls-inline.xlsx','calls-shared.xlsx','calls.csv']){
+    for(const endpoint of ['/api/upload-calls','/api/zj/upload','/api/sy/upload']){
+      const response=await upload(endpoint,file),record=await response.json();assert.equal(response.status,200,JSON.stringify(record));
+      if(endpoint!=='/api/sy/upload')assert.equal(record.calls,2,JSON.stringify(record));
+    }
+    const fd=new FormData();fd.append('payload',JSON.stringify({tenant:'合成上传验证',table:'outbound',tenantId:'279220',templateId:'saas-general',periodStart:'2026-11-01',periodEnd:'2026-11-15'}));fd.append('files',new Blob([fs.readFileSync(path.join(dir,file))]),file);
+    const response=await fetch(origin+'/api/xj/requests',{method:'POST',body:fd});assert.equal(response.status,201);const report=await wait((await response.json()).id);assert.equal(report.status,'success',report.error+'\n'+logs);
+  }
+  fs.writeFileSync(path.join(dir,'bad-calls.csv'),'id,通话时长\n1,60');
+  for(const endpoint of ['/api/upload-calls','/api/zj/upload']){
+    const response=await upload(endpoint,'bad-calls.csv');assert.equal(response.status,400);assert.match((await response.json()).error,/通话文本列/);
+  }
+
   let first;
   for(const [start,end] of [['2026-12-06','2026-12-09'],['2026-11-29','2026-12-02'],['2026-12-31','2027-01-01']]){
    const response=await submit({periodStart:start,periodEnd:end,periodYm:'202601'});assert.equal(response.status,201);const id=(await response.json()).id;const record=await wait(id);assert.equal(record.status,'success',record.error+'\n'+logs);assert.equal(record.fetch_rows,2);assert.ok(record.fetch_path.includes(start.replaceAll('-','')+'-'+end.replaceAll('-','')));assert.ok(record.fetch_log.includes(start+'至'+end));

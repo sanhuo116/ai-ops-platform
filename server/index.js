@@ -959,9 +959,16 @@ route('POST', /^\/api\/zj\/upload$/, async (m, body, q, req, headers) => {
   if (!['.xlsx', '.xls', '.csv', '.jsonl'].includes(ext)) return bad(`不支持的文件类型 ${ext}（支持 xlsx/csv/jsonl）`);
   const upId = `zu${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   fs.writeFileSync(path.join(UPLOADS, `${upId}${ext}`), file.content);
-  // 预解析计数（仅展示用；正式解析在任务管线里，错误可见可重试）
-  let calls = 0;
-  try { calls = parseCallFile(path.join(UPLOADS, `${upId}${ext}`)).length; } catch { }
+  // 共用解析契约，格式错误在上传时明确显示，不能伪装成成功的零通文件。
+  const uploaded = path.join(UPLOADS, `${upId}${ext}`);
+  let calls;
+  try {
+    calls = parseCallFile(uploaded).length;
+    if (!calls) throw new Error('未解析到有效通话文本，请检查「通话记录」或「通话详情」列');
+  } catch (error) {
+    fs.rmSync(uploaded, { force: true });
+    return bad(error.message);
+  }
   return ok({ uploadId: upId, name: file.name, calls });
 });
 

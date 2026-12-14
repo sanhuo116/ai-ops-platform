@@ -1,7 +1,6 @@
 // 私有化通话导入：完整解析成功才替换缓存，空结果可重试。
 import fs from 'node:fs';
 import path from 'node:path';
-import readline from 'node:readline';
 
 export async function importSyCalls(dir, log = () => {}) {
   let callsJsonl = path.join(dir, 'calls.jsonl');
@@ -23,15 +22,7 @@ export async function importSyCalls(dir, log = () => {}) {
       for (const f of files) {
         log(`解析 ${path.basename(f)}`);
         if (/\.jsonl$/i.test(f)) {
-          const rli = readline.createInterface({ input: fs.createReadStream(f), crlfDelay: Infinity });
-          for await (const l of rli) {
-            if (!l.trim()) continue;
-            try {
-              const d = JSON.parse(l);
-              if (Array.isArray(d.turns)) appendCall({ id: String(d.id), tpl: d.tpl || '', turns: d.turns });
-              else if (d.text) appendCall({ id: String(d.id), tpl: d.tpl || '', turns: [{ role: d.role === 'AI' ? 'AI' : 'ME', text: d.text || '' }] });
-            } catch { }
-          }
+          for (const call of parseCallFile(f)) appendCall(call);
         } else if (/\.(xlsx|xls)$/i.test(f)) {
           // 每个 xlsx 独立 part（parseLeadXlsxToJsonl 以 'w' 截断打开，多文件避免互相覆盖）
           const pi = files.indexOf(f);
@@ -50,7 +41,7 @@ export async function importSyCalls(dir, log = () => {}) {
     } else if (/\.(xlsx|xls)$/i.test(ext)) {
       parseLeadXlsxToJsonl(raw, callsJsonl, log);
     } else if (ext === '.jsonl') {
-      fs.copyFileSync(raw, callsJsonl);
+      for (const call of parseCallFile(raw)) appendCall(call);
     } else {
       const calls = parseCallFile(raw);
       for (const c of calls) appendCall({ id: String(c.id), tpl: '', turns: c.turns });
