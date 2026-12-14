@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { parseLeadXlsxToJsonl, extractCallsZip } from './sycalls.mjs';
+import { importSyCalls } from './syimport.mjs';
 import { exportBotBundle, buildFlowTree } from './sybundle.mjs';
 import { auditFull } from './syaudit.mjs';
 import { clusterProblems, designCandidates, regression } from './syfix.mjs';
@@ -32,55 +32,7 @@ export async function runSyTask(taskId, task, io) {
   try {
     // ---------- ① 通话记录导入 ----------
     setStage('import', '解包与解析通话记录…', 3);
-    const callsJsonl = path.join(dir, 'calls.jsonl');
-    // 任务目录里的 raw_upload*（上传路由只落盘原始文件，解析在这里进行——全程日志可见）
-    const rawFile = fs.readdirSync(dir).find(f => f.startsWith('raw_upload'));
-    if (!fs.existsSync(callsJsonl) && rawFile) {
-      const raw = path.join(dir, rawFile);
-      const ext = path.extname(raw).toLowerCase();
-      const { parseLeadXlsxToJsonl, extractCallsZip } = await import('./sycalls.mjs');
-      const { parseCallFile } = await import('./callfile.mjs');
-      const appendCall = obj => fs.appendFileSync(callsJsonl, JSON.stringify(obj) + '\n');
-      if (ext === '.zip') {
-        const exDir = path.join(dir, 'extract');
-        const files = extractCallsZip(raw, exDir, log);
-        for (const f of files) {
-          log(`解析 ${path.basename(f)}`);
-          if (/\.jsonl$/i.test(f)) {
-            const rli = readline.createInterface({ input: fs.createReadStream(f), crlfDelay: Infinity });
-            for await (const l of rli) {
-              if (!l.trim()) continue;
-              try {
-                const d = JSON.parse(l);
-                if (Array.isArray(d.turns)) appendCall({ id: String(d.id), tpl: d.tpl || '', turns: d.turns });
-                else if (d.text) appendCall({ id: String(d.id), tpl: d.tpl || '', turns: [{ role: d.role === 'AI' ? 'AI' : 'ME', text: d.text || '' }] });
-              } catch { }
-            }
-          } else if (/\.(xlsx|xls)$/i.test(f)) {
-            // 每个 xlsx 独立 part（parseLeadXlsxToJsonl 以 'w' 截断打开，多文件避免互相覆盖）
-            const pi = files.indexOf(f);
-            const part = path.join(dir, `.part_${pi}.jsonl`);
-            const k = parseLeadXlsxToJsonl(f, part, log);
-            fs.appendFileSync(callsJsonl, fs.readFileSync(part, 'utf8'));
-            try { fs.unlinkSync(part); } catch { }
-            log(`  → ${k} 通`);
-          } else {
-            const calls = parseCallFile(f);
-            for (const c of calls) appendCall({ id: String(c.id), tpl: '', turns: c.turns });
-            log(`  → ${calls.length} 通`);
-          }
-        }
-        fs.rmSync(exDir, { recursive: true, force: true });
-      } else if (/\.(xlsx|xls)$/i.test(ext)) {
-        parseLeadXlsxToJsonl(raw, callsJsonl, log);
-      } else if (ext === '.jsonl') {
-        fs.copyFileSync(raw, callsJsonl);
-      } else {
-        const calls = parseCallFile(raw);
-        for (const c of calls) appendCall({ id: String(c.id), tpl: '', turns: c.turns });
-      }
-    }
-    if (!fs.existsSync(callsJsonl) || !fs.statSync(callsJsonl).size) throw new Error('通话记录为空：请先上传 zip/xlsx/jsonl');
+    const callsJsonl = await importSyCalls(dir, log);
     // 流式数行（大文件不阻塞）
     const countLines = src => new Promise((res, rej) => {
       let n = 0; const rli = readline.createInterface({ input: fs.createReadStream(src), crlfDelay: Infinity });

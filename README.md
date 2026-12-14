@@ -136,6 +136,8 @@ npm start         # 启动本机后端，部署入口见下文 Nginx 部署与�
 | `/ao/regression` | **Agent自动优化 · 质检回归测试**：回归清单——用例、真实跑测状态、审核结论、失败重试 |
 | `/sy/tasks/:id` 质检问题清单 | 全量巡检问题分页浏览，逐条「是否回归测试」勾选发起（仅大模型 Agent bot） |
 
+私有化通话 Excel 导入兼容共享字符串（sharedStrings）、富文本和 inlineStr；按「通话记录」或「通话详情」表头识别文本，日志分别显示有效通话和空白文本行数。共享文本暂存磁盘，工作表流式解析。导入完整成功后才替换通话缓存，空缓存会重新解析，失败不会复用部分结果。回归：`node --test tests/sy-import.test.mjs`。
+
 ## Agent自动优化（voiceagent-evidence-driven-optimizer 平台化）
 
 - 适用范围：**仅大模型 Agent**（botFlowTypeCode 非 static_flow）。规则版（静态对话流）bot 提交时拦截并引导至「私有化话术包直优」；已删除 bot 同样拦截（`/api/bot/type` 预检 + 后端门禁）。
